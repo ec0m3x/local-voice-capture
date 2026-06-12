@@ -1,0 +1,142 @@
+import SwiftUI
+
+/// Warteschlangen-Ansicht: alle Aufnahmen mit Status, Retry und Löschen
+/// (Spezifikation §7). Oben eine Statuszeile zum Dienst.
+struct QueueListView: View {
+    @Bindable var appState: AppState
+
+    var body: some View {
+        VStack(spacing: 0) {
+            serviceStatusBar
+            Divider()
+            if appState.queue.recordings.isEmpty {
+                ContentUnavailableView(
+                    "Keine Aufnahmen in der Warteschlange",
+                    systemImage: "tray",
+                    description: Text("Starte eine Aufnahme über den Floating Button.")
+                )
+            } else {
+                List(appState.queue.recordings.reversed()) { recording in
+                    QueueRow(recording: recording, appState: appState)
+                }
+            }
+        }
+        .navigationTitle("Warteschlange")
+    }
+
+    private var serviceStatusBar: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(statusColor)
+                .frame(width: 9, height: 9)
+            Text(statusText)
+                .font(.callout)
+            Spacer()
+            if let lastChecked = appState.health.lastChecked {
+                Text("Geprüft: \(lastChecked.formatted(date: .omitted, time: .shortened))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Button("Jetzt prüfen") {
+                Task { await appState.health.checkNow() }
+            }
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private var statusColor: Color {
+        switch appState.health.state {
+        case .online: return .green
+        case .offline: return .orange
+        case .unknown: return .gray
+        }
+    }
+
+    private var statusText: String {
+        switch appState.health.state {
+        case .online:
+            return appState.queue.isProcessing ? "Dienst online – Queue wird abgearbeitet…" : "Transkriptions-Dienst online"
+        case .offline:
+            return "Dienst offline – \(appState.queue.pendingCount) Aufnahme(n) gepuffert"
+        case .unknown:
+            return "Dienst-Status unbekannt (Endpoint in den Einstellungen konfigurieren)"
+        }
+    }
+}
+
+private struct QueueRow: View {
+    let recording: Recording
+    @Bindable var appState: AppState
+
+    var body: some View {
+        HStack(spacing: 12) {
+            statusIcon
+            VStack(alignment: .leading, spacing: 2) {
+                Text(recording.fileName)
+                    .font(.body.monospaced())
+                HStack(spacing: 8) {
+                    Text(recording.sourceLabel)
+                    Text(durationText)
+                    if let error = recording.lastError {
+                        Text(error)
+                            .foregroundStyle(.red)
+                            .lineLimit(1)
+                            .help(error)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if recording.status == .failed {
+                Button("Erneut versuchen") {
+                    appState.queue.retry(recording.id)
+                    Task { await appState.health.checkNow() }
+                }
+                .controlSize(.small)
+            }
+            Menu {
+                Button("Eintrag entfernen") {
+                    appState.queue.remove(recording.id, deleteAudioFile: false)
+                }
+                Button("Eintrag + Audiodatei löschen", role: .destructive) {
+                    appState.queue.remove(recording.id, deleteAudioFile: true)
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var durationText: String {
+        let seconds = Int(recording.duration.rounded())
+        return String(format: "%d:%02d min", seconds / 60, seconds % 60)
+    }
+
+    @ViewBuilder
+    private var statusIcon: some View {
+        switch recording.status {
+        case .waiting:
+            Image(systemName: "clock")
+                .foregroundStyle(.secondary)
+                .help("Wartet auf den Dienst")
+        case .transcribing:
+            ProgressView()
+                .controlSize(.small)
+                .help("Wird transkribiert…")
+        case .done:
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+                .help("Fertig")
+        case .failed:
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+                .help("Fehlgeschlagen")
+        }
+    }
+}

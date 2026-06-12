@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>de</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Local Voice Capture</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<!-- Berechtigungs-Texte: macOS zeigt diese im jeweiligen System-Dialog an. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Local Voice Capture benötigt Zugriff auf das Mikrofon, um Sprachaufnahmen für die Transkription zu erstellen.</string>
+	<!-- Systemaudio läuft über ScreenCaptureKit und erfordert die TCC-Berechtigung
+	     „Bildschirm- &amp; Systemaudio-Aufnahme" (Systemeinstellungen → Datenschutz). -->
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Local Voice Capture benötigt Zugriff auf das Systemaudio, um System-Sound aufzunehmen und zu transkribieren.</string>
+	<!-- Die App lebt primär im Floating Button; kein Dock-Icon-Zwang wäre via LSUIElement
+	     möglich, wir behalten das Dock-Icon aber für einfachen Zugriff auf das Dashboard. -->
+</dict>
+</plist>

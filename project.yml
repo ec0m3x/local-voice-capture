@@ -1,0 +1,61 @@
+# XcodeGen-Projektdefinition – `xcodegen generate` erzeugt daraus das .xcodeproj.
+name: LocalVoiceCapture
+options:
+  bundleIdPrefix: de.sks-concept
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+
+packages:
+  WhisperKit:
+    url: https://github.com/argmaxinc/WhisperKit
+    from: 0.9.0
+
+settings:
+  base:
+    # Apple Silicon only (WhisperKit/CoreML – mit dem Nutzer abgestimmt)
+    ARCHS: arm64
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGNING_REQUIRED: "YES"
+
+targets:
+  LocalVoiceCapture:
+    type: application
+    platform: macOS
+    sources:
+      - path: LocalVoiceCapture
+    dependencies:
+      - package: WhisperKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.sks-concept.LocalVoiceCapture
+        INFOPLIST_FILE: LocalVoiceCapture/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: LocalVoiceCapture/Resources/LocalVoiceCapture.entitlements
+        ENABLE_HARDENED_RUNTIME: "NO"
+        GENERATE_INFOPLIST_FILE: "NO"
+
+  CoreTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/CoreTests
+    dependencies:
+      - target: LocalVoiceCapture
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+
+schemes:
+  LocalVoiceCapture:
+    build:
+      targets:
+        LocalVoiceCapture: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - CoreTests

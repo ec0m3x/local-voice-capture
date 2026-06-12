@@ -1,0 +1,154 @@
+import Foundation
+import Observation
+
+/// Persistente Transkriptions-Warteschlange. Kernregel der Spezifikation:
+/// **Die Queue darf nie etwas verlieren.** Jede Statusänderung wird sofort atomar
+/// nach queue.json geschrieben; Einträge verschwinden nur durch explizites Löschen
+/// durch den Nutzer. Fehlgeschlagene Einträge bleiben mit Fehlertext stehen (Retry).
+///
+/// @MainActor + @Observable: Die Queue ist gleichzeitig das UI-Modell der
+/// Warteschlangen-Ansicht. Die eigentliche Netzwerk-Arbeit läuft in async-Tasks.
+@MainActor
+@Observable
+final class TranscriptionQueue {
+    private(set) var recordings: [Recording] = []
+    private(set) var isProcessing = false
+
+    @ObservationIgnored private let fileStore: FileStore
+    @ObservationIgnored private let apiClient: TranscriptionAPIClient
+    /// Settings werden pro Verarbeitungsschritt frisch geholt, damit Änderungen
+    /// (Endpoint, Modell, Speicherort) sofort greifen.
+    @ObservationIgnored private let settingsProvider: @MainActor () -> AppSettings
+    /// Hook für die System-Benachrichtigung nach jeder fertigen Transkription.
+    @ObservationIgnored var onTranscriptCompleted: (@MainActor (Recording, Transcript) -> Void)?
+
+    init(
+        fileStore: FileStore = .shared,
+        apiClient: TranscriptionAPIClient = TranscriptionAPIClient(),
+        settingsProvider: @escaping @MainActor () -> AppSettings
+    ) {
+        self.fileStore = fileStore
+        self.apiClient = apiClient
+        self.settingsProvider = settingsProvider
+
+        // Queue aus queue.json wiederherstellen. Einträge, die beim letzten Beenden
+        // mitten in der Transkription waren, zurück auf "wartend" setzen.
+        var restored = fileStore.readQueue()
+        for index in restored.indices where restored[index].status == .transcribing {
+            restored[index].status = .waiting
+        }
+        recordings = restored
+        persist()
+    }
+
+    // MARK: - Mutationen
+
+    func enqueue(_ recording: Recording) {
+        recordings.append(recording)
+        persist()
+    }
+
+    func retry(_ id: UUID) {
+        guard let index = recordings.firstIndex(where: { $0.id == id }) else { return }
+        recordings[index].status = .waiting
+        recordings[index].lastError = nil
+        persist()
+    }
+
+    /// Entfernt den Queue-Eintrag; optional auch die Audiodatei auf der Platte.
+    func remove(_ id: UUID, deleteAudioFile: Bool) {
+        guard let index = recordings.firstIndex(where: { $0.id == id }) else { return }
+        let recording = recordings[index]
+        if deleteAudioFile {
+            try? FileManager.default.removeItem(at: recording.fileURL)
+        }
+        recordings.remove(at: index)
+        persist()
+    }
+
+    var pendingCount: Int {
+        recordings.filter { $0.status == .waiting || $0.status == .failed }.count
+    }
+
+    private func persist() {
+        // Fehler beim Schreiben werden bewusst nicht eskaliert – die In-Memory-Queue
+        // bleibt korrekt, der nächste erfolgreiche persist() heilt die Datei.
+        try? fileStore.writeQueue(recordings)
+    }
+
+    // MARK: - Abarbeitung
+
+    /// Arbeitet alle wartenden Einträge sequenziell ab. Wird vom HealthChecker
+    /// aufgerufen, sobald der Dienst erreichbar ist. Bricht ab, wenn der Dienst
+    /// während der Abarbeitung wegbricht (Einträge bleiben "wartend").
+    func processQueue() async {
+        guard !isProcessing else { return }
+        isProcessing = true
+        defer { isProcessing = false }
+
+        while let next = recordings.first(where: { $0.status == .waiting }) {
+            let settings = settingsProvider()
+            guard !settings.endpointURL.isEmpty else { return }
+
+            update(next.id) { $0.status = .transcribing; $0.lastError = nil }
+
+            do {
+                let result = try await apiClient.transcribe(
+                    fileURL: next.fileURL,
+                    endpoint: settings.endpointURL,
+                    profile: settings.backendProfile,
+                    model: settings.model,
+                    language: settings.language.rawValue
+                )
+                try finishTranscription(recordingID: next.id, result: result, settings: settings)
+            } catch let error as TranscriptionAPIClient.APIError {
+                if case .unreachable(let message) = error {
+                    // Dienst weg → Eintrag zurück auf "wartend", Abarbeitung stoppen.
+                    update(next.id) { $0.status = .waiting; $0.lastError = message }
+                    return
+                }
+                update(next.id) { $0.status = .failed; $0.lastError = error.localizedDescription }
+            } catch {
+                update(next.id) { $0.status = .failed; $0.lastError = error.localizedDescription }
+            }
+        }
+    }
+
+    private func finishTranscription(
+        recordingID: UUID,
+        result: TranscriptionResult,
+        settings: AppSettings
+    ) throws {
+        guard let recording = recordings.first(where: { $0.id == recordingID }) else { return }
+
+        let transcript = Transcript(
+            id: UUID(),
+            transcript: Transcript.flattenedText(segments: result.segments, speakerNames: [:]),
+            segments: result.segments,
+            speakerNames: [:],
+            numSpeakers: result.numSpeakers,
+            recordingDate: recording.recordedAt,
+            model: settings.model,
+            language: result.language ?? settings.language.rawValue
+        )
+
+        // Default-Name = Audio-Basisname; der Nutzer kann das Transkript danach
+        // im Dashboard umbenennen und einen anderen Speicherort wählen.
+        let defaultName = (recording.fileName as NSString).deletingPathExtension
+        let directory = fileStore.transcriptDirectory(settings: settings)
+        let url = try fileStore.writeTranscript(transcript, name: defaultName, to: directory)
+
+        update(recordingID) {
+            $0.status = .done
+            $0.transcriptPath = url.path
+            $0.transcriptID = transcript.id
+        }
+        onTranscriptCompleted?(recording, transcript)
+    }
+
+    private func update(_ id: UUID, _ mutate: (inout Recording) -> Void) {
+        guard let index = recordings.firstIndex(where: { $0.id == id }) else { return }
+        mutate(&recordings[index])
+        persist()
+    }
+}

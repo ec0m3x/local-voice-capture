@@ -1,0 +1,14 @@
+# Generiert von XcodeGen – mit `xcodegen generate` reproduzierbar
+LocalVoiceCapture.xcodeproj/
+
+# Xcode / Build
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+
+# macOS
+.DS_Store
+
+# Claude-Code-Session-Dateien
+.claude/
