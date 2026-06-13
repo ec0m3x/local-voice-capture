@@ -75,10 +75,17 @@ struct SettingsView: View {
                         Text(source.label).tag(source)
                     }
                 }
+                Text(appState.settings.audioSource.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Picker("Sprache", selection: $appState.settings.language) {
                     ForEach(TranscriptLanguage.allCases) { language in
                         Text(language.label).tag(language)
                     }
+                }
+                if appState.settings.audioSource == .meeting {
+                    TextField("Dein Name", text: $appState.settings.userName, prompt: Text("Ich"))
+                        .help("Label für die Mikrofon-Spur im Meeting-Modus – später wie jeder Sprecher umbenennbar.")
                 }
             }
 

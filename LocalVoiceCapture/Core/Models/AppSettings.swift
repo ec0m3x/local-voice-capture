@@ -7,10 +7,12 @@ enum AudioSource: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Nur Systemaudio – der vom System ausgegebene Ton (z. B. Remote-Teilnehmer
     /// eines Online-Meetings über Lautsprecher/Kopfhörer).
     case systemAudio
-    /// Mikrofon + Systemaudio in eine Datei gemischt – der wichtige Modus für
-    /// Meeting-Mitschnitte (Teams/Zoom): nur so sind eigene Stimme UND alle
-    /// Remote-Teilnehmer in der Aufnahme, Voraussetzung für die Sprecherdiarisierung.
-    case mixed
+    /// Meeting-Modus: Mikrofon UND Systemaudio gleichzeitig, aber in zwei **getrennte**
+    /// Spuren. Mic = du (eindeutig, eigener Name), Systemaudio wird diarisiert; beide
+    /// werden transkribiert und per Zeitstempel zu einem Transkript zusammengeführt.
+    /// Der wichtige Modus für Meeting-Mitschnitte (Teams/Zoom) – deutlich bessere
+    /// Sprechertrennung als ein Mono-Mix.
+    case meeting
 
     var id: String { rawValue }
 
@@ -18,7 +20,7 @@ enum AudioSource: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .microphone: return "Mikrofon"
         case .systemAudio: return "Systemaudio"
-        case .mixed: return "Mikrofon + Systemaudio (gemischt)"
+        case .meeting: return "Meeting (Mikrofon + Systemaudio, getrennt)"
         }
     }
 
@@ -27,7 +29,16 @@ enum AudioSource: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .microphone: return "Nur die eigene Stimme bzw. der Raumton."
         case .systemAudio: return "Nur der System-Sound, z. B. Remote-Teilnehmer eines Online-Meetings."
-        case .mixed: return "Beide Quellen gemischt – empfohlen für Meeting-Mitschnitte, damit alle Stimmen diarisiert werden können."
+        case .meeting: return "Mic und Systemaudio getrennt aufnehmen: du wirst eindeutig erkannt, die Remote-Teilnehmer diarisiert, alles zu einem Transkript zusammengeführt. Empfohlen für Teams/Zoom."
+        }
+    }
+
+    /// SF-Symbol für die kompakte Anzeige (Floating Panel).
+    var systemImage: String {
+        switch self {
+        case .microphone: return "mic"
+        case .systemAudio: return "speaker.wave.2"
+        case .meeting: return "person.2.wave.2"
         }
     }
 }
@@ -83,6 +94,9 @@ struct AppSettings: Codable, Equatable, Sendable {
     var model: String
     var audioSource: AudioSource
     var language: TranscriptLanguage
+    /// Dein Anzeigename – im Meeting-Modus bekommt die Mikrofon-Spur dieses Label
+    /// (im Dashboard wie jeder Sprecher umbenennbar).
+    var userName: String
     /// Speicherorte; `nil` = App-Support-Standardordner.
     var audioDirectoryPath: String?
     var transcriptDirectoryPath: String?
@@ -102,6 +116,7 @@ struct AppSettings: Codable, Equatable, Sendable {
         model: "large-v3",
         audioSource: .microphone,
         language: .german,
+        userName: "Ich",
         audioDirectoryPath: nil,
         transcriptDirectoryPath: nil,
         audioDirectoryBookmark: nil,
@@ -115,7 +130,7 @@ extension AppSettings {
     /// Persistierte Felder. **`apiKey` fehlt bewusst** – er liegt in der Keychain, nicht
     /// im UserDefaults-Blob. Encode/Decode überspringen ihn dadurch automatisch.
     enum CodingKeys: String, CodingKey {
-        case endpointURL, backendProfile, model, audioSource, language
+        case endpointURL, backendProfile, model, audioSource, language, userName
         case audioDirectoryPath, transcriptDirectoryPath
         case audioDirectoryBookmark, transcriptDirectoryBookmark
         case hasCompletedSetup, liveModel
@@ -129,10 +144,14 @@ extension AppSettings {
         let d = AppSettings.default
         endpointURL = try c.decodeIfPresent(String.self, forKey: .endpointURL) ?? d.endpointURL
         apiKey = "" // niemals aus dem UserDefaults-Blob – kommt aus der Keychain
-        backendProfile = try c.decodeIfPresent(BackendProfileKind.self, forKey: .backendProfile) ?? d.backendProfile
+        // Enums mit `try?`: ein unbekannter Raw-Value (z. B. eine entfernte Audioquelle
+        // wie das frühere "mixed") fällt auf den Default zurück, statt das ganze Laden
+        // scheitern zu lassen und damit alle Settings zu verlieren.
+        backendProfile = (try? c.decodeIfPresent(BackendProfileKind.self, forKey: .backendProfile)) ?? d.backendProfile
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? d.model
-        audioSource = try c.decodeIfPresent(AudioSource.self, forKey: .audioSource) ?? d.audioSource
-        language = try c.decodeIfPresent(TranscriptLanguage.self, forKey: .language) ?? d.language
+        audioSource = (try? c.decodeIfPresent(AudioSource.self, forKey: .audioSource)) ?? d.audioSource
+        language = (try? c.decodeIfPresent(TranscriptLanguage.self, forKey: .language)) ?? d.language
+        userName = try c.decodeIfPresent(String.self, forKey: .userName) ?? d.userName
         audioDirectoryPath = try c.decodeIfPresent(String.self, forKey: .audioDirectoryPath)
         transcriptDirectoryPath = try c.decodeIfPresent(String.self, forKey: .transcriptDirectoryPath)
         audioDirectoryBookmark = try c.decodeIfPresent(Data.self, forKey: .audioDirectoryBookmark)

@@ -11,6 +11,9 @@ struct FloatingButtonView: View {
         HStack(spacing: 10) {
             primaryButton
             modePicker
+            if appState.captureMode == .record {
+                sourcePicker
+            }
             statusDot
             dashboardButton
         }
@@ -65,6 +68,35 @@ struct FloatingButtonView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help("Modus: \(appState.captureMode.label)")
+    }
+
+    // MARK: - Audioquelle
+
+    /// Schnellauswahl der Audioquelle direkt im Panel (zusätzlich zu den Einstellungen).
+    /// Während einer laufenden Aufnahme deaktiviert – die Quelle darf nicht mitten im
+    /// Mitschnitt wechseln.
+    private var sourcePicker: some View {
+        Menu {
+            ForEach(AudioSource.allCases) { source in
+                Button {
+                    appState.settings.audioSource = source
+                } label: {
+                    if appState.settings.audioSource == source {
+                        Label(source.label, systemImage: "checkmark")
+                    } else {
+                        Text(source.label)
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: appState.settings.audioSource.systemImage)
+                .font(.system(size: 14))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(appState.isRecording)
+        .help("Audioquelle: \(appState.settings.audioSource.label)")
     }
 
     // MARK: - Status

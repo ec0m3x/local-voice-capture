@@ -179,10 +179,16 @@ struct SetupWizardView: View {
                         Text(source.label).tag(source)
                     }
                 }
+                Text(appState.settings.audioSource.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Picker("Sprache", selection: $appState.settings.language) {
                     ForEach(TranscriptLanguage.allCases) { language in
                         Text(language.label).tag(language)
                     }
+                }
+                if appState.settings.audioSource == .meeting {
+                    TextField("Dein Name", text: $appState.settings.userName, prompt: Text("Ich"))
                 }
                 LabeledContent("Audio-Speicherort") {
                     directoryPicker(

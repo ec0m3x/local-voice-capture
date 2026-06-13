@@ -27,8 +27,8 @@ Tests: `… xcodebuild -scheme LocalVoiceCapture test`
 | Funktion | Berechtigung | Wann gefragt |
 | --- | --- | --- |
 | Mikrofonaufnahme | Mikrofon (TCC) | beim ersten Aufnahme-Start |
-| Systemaudio | Bildschirm- & Systemaudio-Aufnahme (TCC, via ScreenCaptureKit) | beim ersten Start einer Systemaudio-Aufnahme |
-| Mikrofon + Systemaudio (gemischt) | **beide** der obigen | beim ersten Start einer gemischten Aufnahme |
+| Systemaudio | Audio-Aufnahme (TCC, via Core-Audio-Process-Tap) – **keine** Bildschirmaufnahme | beim ersten Start einer Systemaudio-Aufnahme |
+| Meeting (Mikrofon + Systemaudio) | Mikrofon **und** Audio-Aufnahme | beim ersten Start einer Meeting-Aufnahme |
 | Benachrichtigungen | Mitteilungen | beim App-Start |
 
 Wird eine Berechtigung verweigert, zeigt die App einen Hinweis mit dem passenden Pfad
@@ -40,14 +40,19 @@ Im Wizard und in den Einstellungen wählbar:
 
 - **Mikrofon** – nur die eigene Stimme / Raumton.
 - **Systemaudio** – nur der System-Sound (z. B. Remote-Teilnehmer eines Online-Meetings über Lautsprecher/Kopfhörer).
-- **Mikrofon + Systemaudio (gemischt)** – beide Quellen werden synchron erfasst und in *eine* WAV-Datei gemischt. Das ist der wichtige Modus für Meeting-Mitschnitte (Teams/Zoom): nur so sind sowohl der Nutzer selbst als auch alle Remote-Teilnehmer in der Aufnahme – Voraussetzung dafür, dass die anschließende Sprecherdiarisierung alle Stimmen trennen kann.
+- **Meeting (Mikrofon + Systemaudio, getrennt)** – der empfohlene Modus für Meeting-Mitschnitte (Teams/Zoom). Mic und Systemaudio werden **getrennt** in zwei WAV-Dateien aufgenommen (nicht gemischt).
 
-Technisch: Mikrofon via `AVAudioEngine`, Systemaudio via `ScreenCaptureKit`. Im gemischten Modus
-laufen beide Streams in einen gemeinsamen `AVAudioEngine`-Mixer-Graphen; das Systemaudio wird über
-einen `AVAudioPlayerNode` eingespeist, sodass die Engine beide Clock-Domains automatisch
-zusammenführt. Der Mixer-Ausgang wird abgegriffen und ins Zielformat geschrieben; die
-Lautsprecher-Ausgabe ist stummgeschaltet (kein Feedback). Ergebnis ist – wie bei den Einzelquellen –
-eine WAV-Datei mit 16 kHz/mono/16-bit.
+Warum getrennt statt gemischt: Bei einem Mono-Mix müsste die Diarisierung *alle* Stimmen – inkl. der
+eigenen – rein akustisch aus einem Kanal trennen, was fehleranfällig ist. Getrennt aufgenommen ist die
+**Mic-Spur eindeutig „du"** (bekommt direkt deinen Namen, keine Diarisierung nötig), und nur die
+**Systemaudio-Spur** muss diarisiert werden (die Remote-Teilnehmer). Beide Spuren starten zum selben
+Zeitpunkt; ihre Transkripte werden serverseitig erzeugt und anschließend per Zeitstempel zu **einem**
+Transkript zusammengeführt (`TranscriptMerger`). Im Dashboard sind die generischen Remote-Labels
+(`SPEAKER_00` …) wie gewohnt umbenennbar; dein Name lässt sich unter Einstellungen → „Dein Name" setzen.
+
+Technisch: Mikrofon via `AVAudioEngine`, Systemaudio via `ScreenCaptureKit`, beide als WAV
+16 kHz/mono/16-bit. Ein Meeting-Queue-Eintrag lädt beide Spuren hoch (jeweils diarisiert) und mergt
+das Ergebnis zu einem Transkript.
 
 ## Transkriptions-Backend (separater Dienst, nicht Teil der App)
 

@@ -91,6 +91,52 @@ final class LiveTranscriber {
         }
     }
 
+    /// Konvertiert die Mikrofon-Tap-Buffer auf 16 kHz Mono-Float und hängt sie an den
+    /// `SampleBuffer`. `@unchecked Sendable`, weil `AVAudioConverter` nicht Sendable ist,
+    /// aber ausschließlich seriell vom Tap-Thread benutzt wird. Entscheidend: Dadurch kann
+    /// der Tap-Block `@Sendable` (nicht main-actor-isoliert) sein – sonst löst die
+    /// Swift-Runtime beim Aufruf auf dem Audio-Thread eine Isolations-Assertion aus
+    /// (Crash, identisch zum früheren MicrophoneRecorder-Bug).
+    private final class TapConverter: @unchecked Sendable {
+        private let converter: AVAudioConverter
+        private let targetFormat: AVAudioFormat
+        private let sourceSampleRate: Double
+        private let sink: SampleBuffer
+
+        init?(sourceFormat: AVAudioFormat, sink: SampleBuffer) {
+            guard let targetFormat = AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: 16_000,
+                channels: 1,
+                interleaved: false
+            ), let converter = AVAudioConverter(from: sourceFormat, to: targetFormat) else {
+                return nil
+            }
+            self.converter = converter
+            self.targetFormat = targetFormat
+            self.sourceSampleRate = sourceFormat.sampleRate
+            self.sink = sink
+        }
+
+        func process(_ pcmBuffer: AVAudioPCMBuffer) {
+            let ratio = 16_000.0 / sourceSampleRate
+            let capacity = AVAudioFrameCount(Double(pcmBuffer.frameLength) * ratio) + 64
+            guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { return }
+            var consumed = false
+            _ = converter.convert(to: outBuffer, error: nil) { _, inputStatus in
+                if consumed {
+                    inputStatus.pointee = .noDataNow
+                    return nil
+                }
+                consumed = true
+                inputStatus.pointee = .haveData
+                return pcmBuffer
+            }
+            guard outBuffer.frameLength > 0, let channel = outBuffer.floatChannelData?[0] else { return }
+            sink.append(Array(UnsafeBufferPointer(start: channel, count: Int(outBuffer.frameLength))))
+        }
+    }
+
     // MARK: - Lebenszyklus
 
     /// Startet den Live-Modus. Lädt beim ersten Mal das WhisperKit-Modell
@@ -140,35 +186,18 @@ final class LiveTranscriber {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
 
-        guard let targetFormat = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: 16_000,
-            channels: 1,
-            interleaved: false
-        ), let converter = AVAudioConverter(from: format, to: targetFormat) else {
+        guard let tapConverter = TapConverter(sourceFormat: format, sink: sampleBuffer) else {
             throw NSError(domain: "LiveTranscriber", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Audio-Konverter für Live-Transkription konnte nicht erstellt werden."
             ])
         }
 
-        let buffer = sampleBuffer
-        input.installTap(onBus: 0, bufferSize: 4096, format: format) { pcmBuffer, _ in
-            let ratio = 16_000.0 / format.sampleRate
-            let capacity = AVAudioFrameCount(Double(pcmBuffer.frameLength) * ratio) + 64
-            guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { return }
-            var consumed = false
-            _ = converter.convert(to: outBuffer, error: nil) { _, inputStatus in
-                if consumed {
-                    inputStatus.pointee = .noDataNow
-                    return nil
-                }
-                consumed = true
-                inputStatus.pointee = .haveData
-                return pcmBuffer
-            }
-            guard outBuffer.frameLength > 0, let channel = outBuffer.floatChannelData?[0] else { return }
-            buffer.append(Array(UnsafeBufferPointer(start: channel, count: Int(outBuffer.frameLength))))
+        // @Sendable-Tap-Block: nicht main-actor-isoliert (läuft auf dem Audio-Thread),
+        // arbeitet nur über die Sendable TapConverter-Box – sonst Isolations-Crash.
+        let tapBlock: @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void = { pcmBuffer, _ in
+            tapConverter.process(pcmBuffer)
         }
+        input.installTap(onBus: 0, bufferSize: 4096, format: format, block: tapBlock)
 
         engine.prepare()
         try engine.start()

@@ -18,7 +18,11 @@ struct Recording: Codable, Equatable, Identifiable, Sendable {
     var filePath: String
     var recordedAt: Date
     var duration: TimeInterval
-    var sourceLabel: String          // "Mikrofon" / "Systemaudio" – nur Anzeige
+    var sourceLabel: String          // "Mikrofon" / "Systemaudio" / "Meeting" – nur Anzeige
+    /// Meeting-Modus: zweite Spur (Systemaudio). `fileName`/`filePath` ist dann die
+    /// Mikrofon-Spur. Beide werden getrennt transkribiert und zusammengeführt.
+    var systemFileName: String?
+    var systemFilePath: String?
     var status: Status
     /// Fehlertext der letzten fehlgeschlagenen Transkription (für die Queue-Ansicht).
     var lastError: String?
@@ -34,6 +38,8 @@ struct Recording: Codable, Equatable, Identifiable, Sendable {
         recordedAt: Date,
         duration: TimeInterval,
         sourceLabel: String,
+        systemFileName: String? = nil,
+        systemFilePath: String? = nil,
         status: Status = .waiting,
         lastError: String? = nil,
         transcriptPath: String? = nil,
@@ -45,6 +51,8 @@ struct Recording: Codable, Equatable, Identifiable, Sendable {
         self.recordedAt = recordedAt
         self.duration = duration
         self.sourceLabel = sourceLabel
+        self.systemFileName = systemFileName
+        self.systemFilePath = systemFilePath
         self.status = status
         self.lastError = lastError
         self.transcriptPath = transcriptPath
@@ -52,4 +60,10 @@ struct Recording: Codable, Equatable, Identifiable, Sendable {
     }
 
     var fileURL: URL { URL(fileURLWithPath: filePath) }
+
+    /// Meeting-Aufnahme mit getrennter Systemaudio-Spur?
+    var isMeeting: Bool { systemFilePath != nil }
+
+    /// URL der Systemaudio-Spur (nur im Meeting-Modus gesetzt).
+    var systemFileURL: URL? { systemFilePath.map { URL(fileURLWithPath: $0) } }
 }

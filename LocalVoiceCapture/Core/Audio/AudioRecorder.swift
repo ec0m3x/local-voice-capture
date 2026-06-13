@@ -18,7 +18,8 @@ protocol AudioRecorder: AnyObject {
 enum AudioRecorderError: LocalizedError {
     case microphonePermissionDenied
     case systemAudioPermissionDenied
-    case noDisplayFound
+    /// Systemaudio-Tap (Core Audio) ließ sich nicht einrichten; Detail enthält OSStatus/Hinweis.
+    case systemAudioUnavailable(String)
     case alreadyRecording
 
     var errorDescription: String? {
@@ -26,9 +27,9 @@ enum AudioRecorderError: LocalizedError {
         case .microphonePermissionDenied:
             return "Mikrofon-Zugriff verweigert. Bitte in Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon erlauben."
         case .systemAudioPermissionDenied:
-            return "Systemaudio-Aufnahme verweigert. Bitte in Systemeinstellungen → Datenschutz & Sicherheit → Bildschirm- & Systemaudio-Aufnahme erlauben."
-        case .noDisplayFound:
-            return "Kein Display für die Systemaudio-Aufnahme gefunden."
+            return "Systemaudio-Aufnahme nicht erlaubt. Bitte die Berechtigung zum Aufnehmen von System-Audio in den Systemeinstellungen erteilen."
+        case .systemAudioUnavailable(let detail):
+            return "Systemaudio konnte nicht aufgenommen werden: \(detail)"
         case .alreadyRecording:
             return "Es läuft bereits eine Aufnahme."
         }

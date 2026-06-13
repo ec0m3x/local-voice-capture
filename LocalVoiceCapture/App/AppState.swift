@@ -52,7 +52,10 @@ final class AppState {
     @ObservationIgnored private let keychain: KeychainStore
     @ObservationIgnored private let microphoneRecorder = MicrophoneRecorder()
     @ObservationIgnored private let systemAudioRecorder = SystemAudioRecorder()
-    @ObservationIgnored private let mixedRecorder = MixedAudioRecorder()
+    @ObservationIgnored private let dualStreamRecorder = DualStreamRecorder()
+    /// Bei laufender Aufnahme die tatsächlich gestartete Quelle (damit Stop korrekt
+    /// arbeitet, auch wenn der Nutzer die Einstellung zwischendurch ändert).
+    @ObservationIgnored private var recordingSource: AudioSource?
 
     // MARK: - UI-Zustand
 
@@ -122,12 +125,18 @@ final class AppState {
 
     // MARK: - Aufnahme
 
-    private var activeRecorder: AudioRecorder {
-        switch settings.audioSource {
-        case .microphone: return microphoneRecorder
+    /// Einzelquellen-Recorder; der Meeting-Modus läuft über `dualStreamRecorder`.
+    private func singleRecorder(for source: AudioSource) -> AudioRecorder {
+        switch source {
         case .systemAudio: return systemAudioRecorder
-        case .mixed: return mixedRecorder
+        case .microphone, .meeting: return microphoneRecorder
         }
+    }
+
+    /// Dateiname der Systemaudio-Spur einer Meeting-Aufnahme ("…_system.wav").
+    private static func systemTrackName(for micFileName: String) -> String {
+        let base = (micFileName as NSString).deletingPathExtension
+        return "\(base)_system.wav"
     }
 
     func toggleRecording() {
@@ -143,14 +152,21 @@ final class AppState {
     func startRecording() async {
         guard !isRecording else { return }
         lastErrorMessage = nil
+        let source = settings.audioSource
         let startedAt = Date()
-        let fileName = FileStore.audioFileName(for: startedAt)
         let directory = fileStore.audioDirectory(settings: settings)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = directory.appendingPathComponent(fileName)
+        let micName = FileStore.audioFileName(for: startedAt)
+        let micURL = directory.appendingPathComponent(micName)
 
         do {
-            try await activeRecorder.start(outputURL: url)
+            if source == .meeting {
+                let systemURL = directory.appendingPathComponent(Self.systemTrackName(for: micName))
+                try await dualStreamRecorder.start(micURL: micURL, systemURL: systemURL)
+            } else {
+                try await singleRecorder(for: source).start(outputURL: micURL)
+            }
+            recordingSource = source
             isRecording = true
             recordingStartedAt = startedAt
         } catch {
@@ -160,24 +176,47 @@ final class AppState {
 
     func stopRecording() async {
         guard isRecording else { return }
-        let recorder = activeRecorder
-        let duration = await recorder.stop()
+        let source = recordingSource ?? settings.audioSource
+
+        let duration: TimeInterval
+        if source == .meeting {
+            let durations = await dualStreamRecorder.stop()
+            duration = max(durations.mic, durations.system)
+        } else {
+            duration = await singleRecorder(for: source).stop()
+        }
         isRecording = false
+        recordingSource = nil
 
         guard let startedAt = recordingStartedAt else { return }
         recordingStartedAt = nil
 
-        let fileName = FileStore.audioFileName(for: startedAt)
         let directory = fileStore.audioDirectory(settings: settings)
-        let url = directory.appendingPathComponent(fileName)
+        let micName = FileStore.audioFileName(for: startedAt)
+        let micURL = directory.appendingPathComponent(micName)
 
-        let recording = Recording(
-            fileName: fileName,
-            filePath: url.path,
-            recordedAt: startedAt,
-            duration: duration,
-            sourceLabel: settings.audioSource.label
-        )
+        let recording: Recording
+        if source == .meeting {
+            let systemName = Self.systemTrackName(for: micName)
+            let systemURL = directory.appendingPathComponent(systemName)
+            recording = Recording(
+                fileName: micName,
+                filePath: micURL.path,
+                recordedAt: startedAt,
+                duration: duration,
+                sourceLabel: source.label,
+                systemFileName: systemName,
+                systemFilePath: systemURL.path
+            )
+        } else {
+            recording = Recording(
+                fileName: micName,
+                filePath: micURL.path,
+                recordedAt: startedAt,
+                duration: duration,
+                sourceLabel: source.label
+            )
+        }
         queue.enqueue(recording)
 
         // Sofort prüfen, ob der Dienst läuft – nicht erst beim nächsten 15-min-Tick.

@@ -61,6 +61,9 @@ final class TranscriptionQueue {
         let recording = recordings[index]
         if deleteAudioFile {
             try? FileManager.default.removeItem(at: recording.fileURL)
+            if let systemURL = recording.systemFileURL {
+                try? FileManager.default.removeItem(at: systemURL)
+            }
         }
         recordings.remove(at: index)
         persist()
@@ -93,14 +96,7 @@ final class TranscriptionQueue {
             update(next.id) { $0.status = .transcribing; $0.lastError = nil }
 
             do {
-                let result = try await apiClient.transcribe(
-                    fileURL: next.fileURL,
-                    endpoint: settings.endpointURL,
-                    apiKey: settings.apiKey,
-                    profile: settings.backendProfile,
-                    model: settings.model,
-                    language: settings.language.rawValue
-                )
+                let result = try await transcribe(recording: next, settings: settings)
                 try finishTranscription(recordingID: next.id, result: result, settings: settings)
             } catch let error as TranscriptionAPIClient.APIError {
                 if case .unreachable(let message) = error {
@@ -113,6 +109,54 @@ final class TranscriptionQueue {
                 update(next.id) { $0.status = .failed; $0.lastError = error.localizedDescription }
             }
         }
+    }
+
+    /// Transkribiert einen Queue-Eintrag. Einzelaufnahme = ein Upload. Meeting-Aufnahme
+    /// = zwei Uploads: Mic-Spur (alle Segmente bekommen deinen Namen) + Systemaudio-Spur
+    /// (diarisiert), anschließend per Zeitstempel zu einem Ergebnis zusammengeführt.
+    private func transcribe(recording: Recording, settings: AppSettings) async throws -> TranscriptionResult {
+        if recording.isMeeting, let systemURL = recording.systemFileURL {
+            // Mic-Spur: diarisieren (für die Segment-Zeitstempel), dann alle Segmente auf
+            // deinen Namen umlabeln – am Mikrofon bist nur du.
+            let micRaw = try await apiClient.transcribe(
+                fileURL: recording.fileURL,
+                endpoint: settings.endpointURL,
+                apiKey: settings.apiKey,
+                profile: .diarization,
+                model: settings.model,
+                language: settings.language.rawValue
+            )
+            let userName = settings.userName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let micSegments = TranscriptMerger.relabel(
+                micRaw.segments,
+                speaker: userName.isEmpty ? "Ich" : userName
+            )
+
+            // Systemaudio-Spur: diarisieren (nur die Remote-Teilnehmer).
+            let systemResult = try await apiClient.transcribe(
+                fileURL: systemURL,
+                endpoint: settings.endpointURL,
+                apiKey: settings.apiKey,
+                profile: .diarization,
+                model: settings.model,
+                language: settings.language.rawValue
+            )
+
+            return TranscriptMerger.merge(
+                userSegments: micSegments,
+                systemSegments: systemResult.segments,
+                language: micRaw.language ?? systemResult.language
+            )
+        }
+
+        return try await apiClient.transcribe(
+            fileURL: recording.fileURL,
+            endpoint: settings.endpointURL,
+            apiKey: settings.apiKey,
+            profile: settings.backendProfile,
+            model: settings.model,
+            language: settings.language.rawValue
+        )
     }
 
     private func finishTranscription(
