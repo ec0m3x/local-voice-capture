@@ -21,14 +21,12 @@ struct TranscriptDetailView: View {
             .padding(16)
         }
         .toolbar {
-            Menu {
-                ForEach(TranscriptExportFormat.allCases) { format in
-                    Button(format.label) { export(format) }
-                }
+            Button {
+                export()
             } label: {
                 Label("Exportieren", systemImage: "arrow.up.doc")
             }
-            .help("Transkript als Text/Markdown exportieren")
+            .help("Transkript exportieren – Format (Text/Markdown) im Speicherdialog wählbar")
 
             Button {
                 saveAs()
@@ -41,16 +39,19 @@ struct TranscriptDetailView: View {
 
     // MARK: - Export
 
-    private func export(_ format: TranscriptExportFormat) {
+    /// Öffnet einen Speicherdialog mit Format-Auswahl: bei mehreren erlaubten Typen
+    /// zeigt macOS automatisch ein „Dateiformat"-Dropdown (Text .txt / Markdown .md).
+    /// Das gewählte Format ergibt sich aus der Dateiendung der Ziel-URL.
+    private func export() {
         let panel = NSSavePanel()
-        if let type = UTType(filenameExtension: format.fileExtension) {
-            panel.allowedContentTypes = [type]
-        }
+        let markdownType = UTType(filenameExtension: "md") ?? .plainText
+        panel.allowedContentTypes = [.plainText, markdownType]
         panel.nameFieldStringValue = file.displayName
         panel.directoryURL = appState.fileStore.exportDirectory(settings: appState.settings)
         panel.prompt = "Exportieren"
         panel.title = "Transkript exportieren"
         if panel.runModal() == .OK, let url = panel.url {
+            let format: TranscriptExportFormat = url.pathExtension.lowercased() == "md" ? .markdown : .text
             appState.writeExport(for: file, to: url, format: format)
         }
     }

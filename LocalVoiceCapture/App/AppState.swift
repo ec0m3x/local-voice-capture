@@ -298,17 +298,18 @@ final class AppState {
         }
     }
 
-    /// Exportiert alle Transkripte in den Standard-Export-Ordner. Liefert die Anzahl.
+    /// Exportiert alle Transkripte im gewünschten Format in den Standard-Export-Ordner.
+    /// Liefert die Anzahl geschriebener Dateien.
     @discardableResult
-    func exportAllToDefault() -> Int {
+    func exportAllToDefault(format: TranscriptExportFormat) -> Int {
         let directory = fileStore.exportDirectory(settings: settings)
         var count = 0
         for file in transcriptFiles {
-            let content = exportText(for: file, format: settings.exportFormat)
+            let content = exportText(for: file, format: format)
             if (try? fileStore.writeExport(
                 content,
                 name: file.displayName,
-                fileExtension: settings.exportFormat.fileExtension,
+                fileExtension: format.fileExtension,
                 to: directory
             )) != nil {
                 count += 1

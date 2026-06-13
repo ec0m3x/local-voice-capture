@@ -141,6 +141,7 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Einstellungen")
+        .toolbarTitleDisplayMode(.inline)
     }
 
     // MARK: - Hilfen

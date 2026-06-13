@@ -24,6 +24,7 @@ final class FloatingPanelController {
         )
         panel.level = .floating
         panel.isFloatingPanel = true
+        panel.isRestorable = false // keine System-Window-Restoration (Konsolen-Meldung)
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = true
         panel.backgroundColor = .clear

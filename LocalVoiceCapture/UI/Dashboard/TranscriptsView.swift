@@ -47,19 +47,24 @@ struct TranscriptsView: View {
             }
         }
         .navigationTitle("Transkripte")
+        .toolbarTitleDisplayMode(.inline)
         .toolbar {
             Button {
                 appState.reloadTranscripts()
             } label: {
                 Label("Aktualisieren", systemImage: "arrow.clockwise")
             }
-            Button {
-                let count = appState.exportAllToDefault()
-                exportResult = "\(count) Transkript(e) in den Export-Ordner geschrieben."
+            Menu {
+                ForEach(TranscriptExportFormat.allCases) { format in
+                    Button("Alle als \(format.label)") {
+                        let count = appState.exportAllToDefault(format: format)
+                        exportResult = "\(count) Transkript(e) als \(format.label) in den Export-Ordner geschrieben."
+                    }
+                }
             } label: {
                 Label("Alle exportieren", systemImage: "square.and.arrow.up.on.square")
             }
-            .help("Alle Transkripte im eingestellten Format in den Export-Ordner schreiben")
+            .help("Alle Transkripte in den Export-Ordner schreiben – Format wählbar")
             .disabled(appState.transcriptFiles.isEmpty)
         }
         .alert("Export", isPresented: .constant(exportResult != nil)) {

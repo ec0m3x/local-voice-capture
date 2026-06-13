@@ -17,6 +17,9 @@ final class DashboardWindowController {
         window.title = "Local Voice Capture"
         window.setFrameAutosaveName("DashboardWindow")
         window.isReleasedWhenClosed = false
+        // Wir verwalten die Fenster selbst – keine System-Window-Restoration (vermeidet
+        // die harmlose "restoreWindowWithIdentifier … className=(null)"-Konsolenmeldung).
+        window.isRestorable = false
         window.center()
         window.contentViewController = NSHostingController(
             rootView: DashboardRootView(appState: appState)
@@ -76,19 +79,20 @@ struct DashboardView: View {
 
             Divider()
 
-            NavigationStack {
-                Group {
-                    switch selection {
-                    case .queue:
-                        QueueListView(appState: appState)
-                    case .transcripts:
-                        TranscriptsView(appState: appState)
-                    case .settings:
-                        SettingsView(appState: appState)
-                    }
+            // Bewusst ohne NavigationStack: die hat den Fenstertitel je nach Tab-Inhalt
+            // (Form vs. List) unterschiedlich groß gerendert. Ohne sie bleibt der native
+            // Fenstertitel über alle Tabs konsistent.
+            Group {
+                switch selection {
+                case .queue:
+                    QueueListView(appState: appState)
+                case .transcripts:
+                    TranscriptsView(appState: appState)
+                case .settings:
+                    SettingsView(appState: appState)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 720, minHeight: 460)
     }

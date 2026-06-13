@@ -23,6 +23,7 @@ struct QueueListView: View {
             }
         }
         .navigationTitle("Warteschlange")
+        .toolbarTitleDisplayMode(.inline)
         .toolbar {
             Button(role: .destructive) {
                 showClearConfirmation = true
