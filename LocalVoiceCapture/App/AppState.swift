@@ -269,16 +269,13 @@ final class AppState {
         saveTranscript(transcript, at: file.url)
     }
 
-    /// Transkript-Datei umbenennen und/oder verschieben (Name + Speicherort, Spez. §5).
-    func moveTranscript(_ file: TranscriptFile, to destination: URL) {
+    /// Löscht die Transkript-Datei (die zugehörige Audiodatei bleibt unberührt).
+    func deleteTranscript(_ file: TranscriptFile) {
         do {
-            if FileManager.default.fileExists(atPath: destination.path) {
-                try FileManager.default.removeItem(at: destination)
-            }
-            try FileManager.default.moveItem(at: file.url, to: destination)
+            try FileManager.default.removeItem(at: file.url)
             reloadTranscripts()
         } catch {
-            lastErrorMessage = "Transkript konnte nicht verschoben werden: \(error.localizedDescription)"
+            lastErrorMessage = "Transkript konnte nicht gelöscht werden: \(error.localizedDescription)"
         }
     }
 

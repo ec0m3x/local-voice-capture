@@ -1,10 +1,8 @@
-import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
-/// Detail-Ansicht eines Transkripts: Segmente nach Sprechern, Sprecher-Umbenennung
-/// (SPEAKER_00 → eigener Name, Spezifikation §5/§7), Transkript benennen und
-/// Speicherort wählen.
+/// Detail-Ansicht eines Transkripts: Metadaten, Segmente nach Sprechern und
+/// Sprecher-Umbenennung (SPEAKER_00 → eigener Name, Spezifikation §5/§7).
+/// Export/Löschen liegen in der Transkripte-Toolbar (an der Auswahl).
 struct TranscriptDetailView: View {
     @Bindable var appState: AppState
     let file: TranscriptFile
@@ -19,40 +17,6 @@ struct TranscriptDetailView: View {
                 segmentsSection
             }
             .padding(16)
-        }
-        .toolbar {
-            Button {
-                export()
-            } label: {
-                Label("Exportieren", systemImage: "arrow.up.doc")
-            }
-            .help("Transkript exportieren – Format (Text/Markdown) im Speicherdialog wählbar")
-
-            Button {
-                saveAs()
-            } label: {
-                Label("Benennen / Speichern unter…", systemImage: "square.and.arrow.down")
-            }
-            .help("Transkript umbenennen oder an einen anderen Ort verschieben")
-        }
-    }
-
-    // MARK: - Export
-
-    /// Öffnet einen Speicherdialog mit Format-Auswahl: bei mehreren erlaubten Typen
-    /// zeigt macOS automatisch ein „Dateiformat"-Dropdown (Text .txt / Markdown .md).
-    /// Das gewählte Format ergibt sich aus der Dateiendung der Ziel-URL.
-    private func export() {
-        let panel = NSSavePanel()
-        let markdownType = UTType(filenameExtension: "md") ?? .plainText
-        panel.allowedContentTypes = [.plainText, markdownType]
-        panel.nameFieldStringValue = file.displayName
-        panel.directoryURL = appState.fileStore.exportDirectory(settings: appState.settings)
-        panel.prompt = "Exportieren"
-        panel.title = "Transkript exportieren"
-        if panel.runModal() == .OK, let url = panel.url {
-            let format: TranscriptExportFormat = url.pathExtension.lowercased() == "md" ? .markdown : .text
-            appState.writeExport(for: file, to: url, format: format)
         }
     }
 
@@ -131,21 +95,6 @@ struct TranscriptDetailView: View {
         return "\(format(segment.start)) – \(format(segment.end))"
     }
 
-    // MARK: - Benennen / Verschieben
-
-    /// Name + Speicherort des Transkripts wählen (Spezifikation §5) – ein
-    /// NSSavePanel deckt beides in einem Schritt ab.
-    private func saveAs() {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = file.displayName
-        panel.directoryURL = file.url.deletingLastPathComponent()
-        panel.prompt = "Speichern"
-        panel.title = "Transkript benennen und Speicherort wählen"
-        if panel.runModal() == .OK, let destination = panel.url {
-            appState.moveTranscript(file, to: destination)
-        }
-    }
 }
 
 /// Eine Zeile "SPEAKER_00 → [eigener Name]" mit Übernahme bei Enter/Fokusverlust.
