@@ -100,10 +100,17 @@ struct AppSettings: Codable, Equatable, Sendable {
     /// Speicherorte; `nil` = App-Support-Standardordner.
     var audioDirectoryPath: String?
     var transcriptDirectoryPath: String?
+    /// Standard-Export-Ordner für Text/Markdown-Exporte (`nil` = App-Support-Standard).
+    var exportDirectoryPath: String?
     /// Security-Scoped Bookmarks für die vom Nutzer gewählten Ordner
     /// (nötig, damit der Sandbox-Zugriff App-Neustarts übersteht).
     var audioDirectoryBookmark: Data?
     var transcriptDirectoryBookmark: Data?
+    var exportDirectoryBookmark: Data?
+    /// Alle fertigen Transkripte automatisch in den Standard-Export-Ordner schreiben.
+    var autoExportEnabled: Bool
+    /// Format für den (Auto-)Export.
+    var exportFormat: TranscriptExportFormat
     /// Onboarding-Status: Wizard nur beim allerersten Start zeigen.
     var hasCompletedSetup: Bool
     /// WhisperKit-Modell für die Live-Transkription (klein = schnell).
@@ -119,8 +126,12 @@ struct AppSettings: Codable, Equatable, Sendable {
         userName: "Ich",
         audioDirectoryPath: nil,
         transcriptDirectoryPath: nil,
+        exportDirectoryPath: nil,
         audioDirectoryBookmark: nil,
         transcriptDirectoryBookmark: nil,
+        exportDirectoryBookmark: nil,
+        autoExportEnabled: false,
+        exportFormat: .text,
         hasCompletedSetup: false,
         liveModel: "openai_whisper-base"
     )
@@ -131,8 +142,9 @@ extension AppSettings {
     /// im UserDefaults-Blob. Encode/Decode überspringen ihn dadurch automatisch.
     enum CodingKeys: String, CodingKey {
         case endpointURL, backendProfile, model, audioSource, language, userName
-        case audioDirectoryPath, transcriptDirectoryPath
-        case audioDirectoryBookmark, transcriptDirectoryBookmark
+        case audioDirectoryPath, transcriptDirectoryPath, exportDirectoryPath
+        case audioDirectoryBookmark, transcriptDirectoryBookmark, exportDirectoryBookmark
+        case autoExportEnabled, exportFormat
         case hasCompletedSetup, liveModel
     }
 
@@ -154,8 +166,12 @@ extension AppSettings {
         userName = try c.decodeIfPresent(String.self, forKey: .userName) ?? d.userName
         audioDirectoryPath = try c.decodeIfPresent(String.self, forKey: .audioDirectoryPath)
         transcriptDirectoryPath = try c.decodeIfPresent(String.self, forKey: .transcriptDirectoryPath)
+        exportDirectoryPath = try c.decodeIfPresent(String.self, forKey: .exportDirectoryPath)
         audioDirectoryBookmark = try c.decodeIfPresent(Data.self, forKey: .audioDirectoryBookmark)
         transcriptDirectoryBookmark = try c.decodeIfPresent(Data.self, forKey: .transcriptDirectoryBookmark)
+        exportDirectoryBookmark = try c.decodeIfPresent(Data.self, forKey: .exportDirectoryBookmark)
+        autoExportEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoExportEnabled) ?? d.autoExportEnabled
+        exportFormat = (try? c.decodeIfPresent(TranscriptExportFormat.self, forKey: .exportFormat)) ?? d.exportFormat
         hasCompletedSetup = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedSetup) ?? d.hasCompletedSetup
         liveModel = try c.decodeIfPresent(String.self, forKey: .liveModel) ?? d.liveModel
     }

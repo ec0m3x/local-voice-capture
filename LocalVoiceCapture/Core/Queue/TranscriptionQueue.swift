@@ -73,6 +73,28 @@ final class TranscriptionQueue {
         recordings.filter { $0.status == .waiting || $0.status == .failed }.count
     }
 
+    var completedCount: Int {
+        recordings.filter { $0.status == .done }.count
+    }
+
+    /// Entfernt alle fertig transkribierten Einträge aus der Queue und löscht deren
+    /// Audiodateien (Mikrofon- und ggf. Systemaudio-Spur). Die erzeugten Transkripte
+    /// bleiben erhalten – nur die nicht mehr benötigten Audiodateien werden gelöscht.
+    func removeCompleted(deleteAudioFiles: Bool = true) {
+        let completed = recordings.filter { $0.status == .done }
+        guard !completed.isEmpty else { return }
+        if deleteAudioFiles {
+            for recording in completed {
+                try? FileManager.default.removeItem(at: recording.fileURL)
+                if let systemURL = recording.systemFileURL {
+                    try? FileManager.default.removeItem(at: systemURL)
+                }
+            }
+        }
+        recordings.removeAll { $0.status == .done }
+        persist()
+    }
+
     private func persist() {
         // Fehler beim Schreiben werden bewusst nicht eskaliert – die In-Memory-Queue
         // bleibt korrekt, der nächste erfolgreiche persist() heilt die Datei.
@@ -182,6 +204,17 @@ final class TranscriptionQueue {
         let defaultName = (recording.fileName as NSString).deletingPathExtension
         let directory = fileStore.transcriptDirectory(settings: settings)
         let url = try fileStore.writeTranscript(transcript, name: defaultName, to: directory)
+
+        // Auto-Export (Text/Markdown) in den Standard-Export-Ordner, falls aktiviert.
+        if settings.autoExportEnabled {
+            let content = TranscriptExporter.export(transcript, title: defaultName, format: settings.exportFormat)
+            try? fileStore.writeExport(
+                content,
+                name: defaultName,
+                fileExtension: settings.exportFormat.fileExtension,
+                to: fileStore.exportDirectory(settings: settings)
+            )
+        }
 
         update(recordingID) {
             $0.status = .done

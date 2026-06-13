@@ -4,6 +4,7 @@ import SwiftUI
 /// (Spezifikation §7). Oben eine Statuszeile zum Dienst.
 struct QueueListView: View {
     @Bindable var appState: AppState
+    @State private var showClearConfirmation = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -22,6 +23,27 @@ struct QueueListView: View {
             }
         }
         .navigationTitle("Warteschlange")
+        .toolbar {
+            Button(role: .destructive) {
+                showClearConfirmation = true
+            } label: {
+                Label("Transkribierte entfernen", systemImage: "checkmark.circle.badge.xmark")
+            }
+            .help("Alle fertig transkribierten Einträge entfernen und deren Audiodateien löschen")
+            .disabled(appState.queue.completedCount == 0)
+        }
+        .confirmationDialog(
+            "Fertig transkribierte Aufnahmen entfernen?",
+            isPresented: $showClearConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("\(appState.queue.completedCount) Eintrag/Einträge + Audiodateien löschen", role: .destructive) {
+                appState.queue.removeCompleted(deleteAudioFiles: true)
+            }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("Die Einträge werden aus der Warteschlange entfernt und ihre Audiodateien gelöscht. Die erzeugten Transkripte bleiben erhalten.")
+        }
     }
 
     private var serviceStatusBar: some View {
@@ -75,7 +97,6 @@ private struct QueueRow: View {
             statusIcon
             VStack(alignment: .leading, spacing: 2) {
                 Text(recording.fileName)
-                    .font(.body.monospaced())
                 HStack(spacing: 8) {
                     Text(recording.sourceLabel)
                     Text(durationText)

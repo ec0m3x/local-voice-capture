@@ -12,3 +12,7 @@ xcuserdata/
 
 # Claude-Code-Session-Dateien
 .claude/
+
+# Vom Nutzer hochgeladene Screenshots (Analyse, nicht Teil des Projekts)
+Bildschirmfoto*.png
+Screenshot*.png

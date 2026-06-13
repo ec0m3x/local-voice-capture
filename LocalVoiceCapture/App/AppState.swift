@@ -282,6 +282,41 @@ final class AppState {
         }
     }
 
+    // MARK: - Export
+
+    /// Export-Text eines Transkripts im gewünschten Format.
+    func exportText(for file: TranscriptFile, format: TranscriptExportFormat) -> String {
+        TranscriptExporter.export(file.transcript, title: file.displayName, format: format)
+    }
+
+    /// Manueller Export: schreibt den Export-Text an eine konkrete URL (NSSavePanel).
+    func writeExport(for file: TranscriptFile, to url: URL, format: TranscriptExportFormat) {
+        do {
+            try exportText(for: file, format: format).write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            lastErrorMessage = "Export fehlgeschlagen: \(error.localizedDescription)"
+        }
+    }
+
+    /// Exportiert alle Transkripte in den Standard-Export-Ordner. Liefert die Anzahl.
+    @discardableResult
+    func exportAllToDefault() -> Int {
+        let directory = fileStore.exportDirectory(settings: settings)
+        var count = 0
+        for file in transcriptFiles {
+            let content = exportText(for: file, format: settings.exportFormat)
+            if (try? fileStore.writeExport(
+                content,
+                name: file.displayName,
+                fileExtension: settings.exportFormat.fileExtension,
+                to: directory
+            )) != nil {
+                count += 1
+            }
+        }
+        return count
+    }
+
     private func saveTranscript(_ transcript: Transcript, at url: URL) {
         do {
             let directory = url.deletingLastPathComponent()

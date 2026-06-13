@@ -21,12 +21,37 @@ struct TranscriptDetailView: View {
             .padding(16)
         }
         .toolbar {
+            Menu {
+                ForEach(TranscriptExportFormat.allCases) { format in
+                    Button(format.label) { export(format) }
+                }
+            } label: {
+                Label("Exportieren", systemImage: "arrow.up.doc")
+            }
+            .help("Transkript als Text/Markdown exportieren")
+
             Button {
                 saveAs()
             } label: {
                 Label("Benennen / Speichern unter…", systemImage: "square.and.arrow.down")
             }
             .help("Transkript umbenennen oder an einen anderen Ort verschieben")
+        }
+    }
+
+    // MARK: - Export
+
+    private func export(_ format: TranscriptExportFormat) {
+        let panel = NSSavePanel()
+        if let type = UTType(filenameExtension: format.fileExtension) {
+            panel.allowedContentTypes = [type]
+        }
+        panel.nameFieldStringValue = file.displayName
+        panel.directoryURL = appState.fileStore.exportDirectory(settings: appState.settings)
+        panel.prompt = "Exportieren"
+        panel.title = "Transkript exportieren"
+        if panel.runModal() == .OK, let url = panel.url {
+            appState.writeExport(for: file, to: url, format: format)
         }
     }
 

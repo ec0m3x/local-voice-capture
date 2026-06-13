@@ -4,6 +4,7 @@ import SwiftUI
 struct TranscriptsView: View {
     @Bindable var appState: AppState
     @State private var selectedID: UUID?
+    @State private var exportResult: String?
 
     var body: some View {
         Group {
@@ -14,7 +15,10 @@ struct TranscriptsView: View {
                     description: Text("Fertige Transkripte erscheinen hier automatisch.")
                 )
             } else {
-                HSplitView {
+                // Feste Liste + Divider statt HSplitView: der ziehbare HSplitView-Trenner
+                // (verschachtelt im NavigationSplitView-Detail) verursachte verrückende
+                // Layout-Artefakte. Diese Aufteilung ist stabil und resize-fest.
+                HStack(spacing: 0) {
                     List(appState.transcriptFiles, selection: $selectedID) { file in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(file.displayName)
@@ -24,17 +28,21 @@ struct TranscriptsView: View {
                         }
                         .tag(file.id)
                     }
-                    .frame(minWidth: 220, maxWidth: 320)
+                    .frame(width: 260)
 
-                    if let file = appState.transcriptFiles.first(where: { $0.id == selectedID }) {
-                        TranscriptDetailView(appState: appState, file: file)
-                    } else {
-                        ContentUnavailableView(
-                            "Kein Transkript ausgewählt",
-                            systemImage: "doc.text.magnifyingglass"
-                        )
-                        .frame(maxWidth: .infinity)
+                    Divider()
+
+                    Group {
+                        if let file = appState.transcriptFiles.first(where: { $0.id == selectedID }) {
+                            TranscriptDetailView(appState: appState, file: file)
+                        } else {
+                            ContentUnavailableView(
+                                "Kein Transkript ausgewählt",
+                                systemImage: "doc.text.magnifyingglass"
+                            )
+                        }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
@@ -45,6 +53,19 @@ struct TranscriptsView: View {
             } label: {
                 Label("Aktualisieren", systemImage: "arrow.clockwise")
             }
+            Button {
+                let count = appState.exportAllToDefault()
+                exportResult = "\(count) Transkript(e) in den Export-Ordner geschrieben."
+            } label: {
+                Label("Alle exportieren", systemImage: "square.and.arrow.up.on.square")
+            }
+            .help("Alle Transkripte im eingestellten Format in den Export-Ordner schreiben")
+            .disabled(appState.transcriptFiles.isEmpty)
+        }
+        .alert("Export", isPresented: .constant(exportResult != nil)) {
+            Button("OK") { exportResult = nil }
+        } message: {
+            Text(exportResult ?? "")
         }
         .onAppear { appState.reloadTranscripts() }
     }

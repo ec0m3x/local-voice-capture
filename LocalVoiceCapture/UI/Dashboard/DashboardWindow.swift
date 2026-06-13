@@ -63,20 +63,31 @@ struct DashboardView: View {
     @State private var selection: Section = .queue
 
     var body: some View {
-        NavigationSplitView {
+        // Feste Seitenleiste statt NavigationSplitView: deren automatisches Einklappen
+        // (bei flachen/breiten Fenstern) hinterließ Auswahl-Highlight-Artefakte. Diese
+        // Aufteilung bleibt stabil; der NavigationStack hält Titel/Toolbar im Detail aktiv.
+        HStack(spacing: 0) {
             List(Section.allCases, selection: $selection) { section in
                 Label(section.rawValue, systemImage: section.icon)
                     .tag(section)
             }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200)
-        } detail: {
-            switch selection {
-            case .queue:
-                QueueListView(appState: appState)
-            case .transcripts:
-                TranscriptsView(appState: appState)
-            case .settings:
-                SettingsView(appState: appState)
+            .listStyle(.sidebar)
+            .frame(width: 200)
+
+            Divider()
+
+            NavigationStack {
+                Group {
+                    switch selection {
+                    case .queue:
+                        QueueListView(appState: appState)
+                    case .transcripts:
+                        TranscriptsView(appState: appState)
+                    case .settings:
+                        SettingsView(appState: appState)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(minWidth: 720, minHeight: 460)

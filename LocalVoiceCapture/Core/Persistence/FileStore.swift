@@ -39,6 +39,12 @@ final class FileStore: @unchecked Sendable {
         return dir
     }
 
+    var defaultExportDirectory: URL {
+        let dir = appSupportDirectory.appendingPathComponent("Exports", isDirectory: true)
+        try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
     var queueFileURL: URL {
         appSupportDirectory.appendingPathComponent("queue.json")
     }
@@ -100,6 +106,28 @@ final class FileStore: @unchecked Sendable {
             return URL(fileURLWithPath: path, isDirectory: true)
         }
         return defaultTranscriptDirectory
+    }
+
+    /// Effektiver Export-Zielordner laut Settings (Fallback: App-Support).
+    func exportDirectory(settings: AppSettings) -> URL {
+        if let bookmark = settings.exportDirectoryBookmark, let url = resolveBookmark(bookmark) {
+            return url
+        }
+        if let path = settings.exportDirectoryPath {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return defaultExportDirectory
+    }
+
+    /// Schreibt einen Export-Text (Text/Markdown) in `directory`. `name` ohne Endung,
+    /// `fileExtension` z. B. "txt"/"md". Liefert die geschriebene URL.
+    @discardableResult
+    func writeExport(_ content: String, name: String, fileExtension: String, to directory: URL) throws -> URL {
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let safeName = Self.sanitizedFileName(name)
+        let url = directory.appendingPathComponent(safeName).appendingPathExtension(fileExtension)
+        try content.data(using: .utf8)?.write(to: url, options: .atomic)
+        return url
     }
 
     // MARK: - Transkripte

@@ -40,6 +40,7 @@ struct SettingsView: View {
                     if availableModels.isEmpty {
                         TextField("Modell", text: $appState.settings.model, prompt: Text("large-v3"))
                             .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: .infinity)
                     } else {
                         Picker("Modell", selection: $appState.settings.model) {
                             ForEach(availableModels, id: \.self) { model in
@@ -50,6 +51,7 @@ struct SettingsView: View {
                             }
                         }
                         .labelsHidden()
+                        .frame(maxWidth: .infinity)
                     }
                     Button {
                         Task { await loadModels() }
@@ -107,6 +109,26 @@ struct SettingsView: View {
                     appState.settings.transcriptDirectoryBookmark = bookmark
                     appState.reloadTranscripts()
                 }
+            }
+
+            Section("Export") {
+                Picker("Format", selection: $appState.settings.exportFormat) {
+                    ForEach(TranscriptExportFormat.allCases) { format in
+                        Text(format.label).tag(format)
+                    }
+                }
+                directoryRow(
+                    title: "Export-Ordner",
+                    currentPath: appState.settings.exportDirectoryPath
+                        ?? appState.fileStore.defaultExportDirectory.path
+                ) { url, bookmark in
+                    appState.settings.exportDirectoryPath = url.path
+                    appState.settings.exportDirectoryBookmark = bookmark
+                }
+                Toggle("Alle Transkripte automatisch exportieren", isOn: $appState.settings.autoExportEnabled)
+                Text("Wenn aktiv, wird jedes fertige Transkript zusätzlich als \(appState.settings.exportFormat.label) in den Export-Ordner geschrieben.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("Live-Transkription (on-device)") {
