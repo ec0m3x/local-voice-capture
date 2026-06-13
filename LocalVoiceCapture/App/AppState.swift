@@ -34,7 +34,12 @@ final class AppState {
     // MARK: - Settings
 
     var settings: AppSettings {
-        didSet { settingsStore.save(settings) }
+        didSet {
+            settingsStore.save(settings) // Blob ohne apiKey (siehe AppSettings.CodingKeys)
+            if settings.apiKey != oldValue.apiKey {
+                keychain.save(settings.apiKey) // API-Key sicher in die Keychain
+            }
+        }
     }
 
     // MARK: - Services
@@ -44,8 +49,10 @@ final class AppState {
     let liveTranscriber = LiveTranscriber()
     @ObservationIgnored let fileStore: FileStore
     @ObservationIgnored private let settingsStore: SettingsStore
+    @ObservationIgnored private let keychain: KeychainStore
     @ObservationIgnored private let microphoneRecorder = MicrophoneRecorder()
     @ObservationIgnored private let systemAudioRecorder = SystemAudioRecorder()
+    @ObservationIgnored private let mixedRecorder = MixedAudioRecorder()
 
     // MARK: - UI-Zustand
 
@@ -57,17 +64,36 @@ final class AppState {
     /// Signal an den FloatingPanelController, das Live-Popup zu zeigen/verstecken.
     var isLivePopupVisible = false
 
-    init(settingsStore: SettingsStore = SettingsStore(), fileStore: FileStore = .shared) {
+    init(
+        settingsStore: SettingsStore = SettingsStore(),
+        fileStore: FileStore = .shared,
+        keychain: KeychainStore = KeychainStore()
+    ) {
         self.settingsStore = settingsStore
         self.fileStore = fileStore
-        let loaded = settingsStore.load()
-        self.settings = loaded
+        self.keychain = keychain
+
+        var loaded = settingsStore.load()
+        // API-Key aus der Keychain hydrieren. Einmal-Migration: lag er noch im Klartext
+        // im UserDefaults-Blob, in die Keychain umziehen und den Blob ohne Key neu schreiben.
+        var key = keychain.load()
+        if key == nil, let legacy = settingsStore.legacyPlaintextAPIKey() {
+            keychain.save(legacy)
+            settingsStore.save(loaded) // loaded.apiKey ist "" → Klartext-Key wird entfernt
+            key = legacy
+        }
+        loaded.apiKey = key ?? ""
+        self.settings = loaded // didSet feuert im init nicht – kein versehentliches Zurückschreiben
 
         // Settings-Zugriff der Services über Closure, damit Änderungen sofort greifen.
-        // (settingsStore.load() statt self.settings vermeidet eine Retain-Zyklus-Falle
-        //  und ist hier unkritisch, da save() bei jeder Änderung sofort schreibt.)
+        // Der API-Key wird dabei jeweils frisch aus der Keychain hydriert.
         let store = settingsStore
-        let provider: @MainActor () -> AppSettings = { store.load() }
+        let keychainRef = keychain
+        let provider: @MainActor () -> AppSettings = {
+            var s = store.load()
+            s.apiKey = keychainRef.load() ?? ""
+            return s
+        }
 
         let apiClient = TranscriptionAPIClient()
         self.queue = TranscriptionQueue(
@@ -97,7 +123,11 @@ final class AppState {
     // MARK: - Aufnahme
 
     private var activeRecorder: AudioRecorder {
-        settings.audioSource == .microphone ? microphoneRecorder : systemAudioRecorder
+        switch settings.audioSource {
+        case .microphone: return microphoneRecorder
+        case .systemAudio: return systemAudioRecorder
+        case .mixed: return mixedRecorder
+        }
     }
 
     func toggleRecording() {

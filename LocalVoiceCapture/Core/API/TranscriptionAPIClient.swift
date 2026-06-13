@@ -37,6 +37,14 @@ final class TranscriptionAPIClient: Sendable {
         }
     }
 
+    /// Setzt `Authorization: Bearer <key>`, wenn ein API-Key konfiguriert ist.
+    /// Der WhisperX-Dienst antwortet sonst auf `/v1/audio/transcriptions` mit 403.
+    private func authorize(_ request: inout URLRequest, apiKey: String) {
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+    }
+
     private func baseURL(_ endpoint: String) throws -> URL {
         let trimmed = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
@@ -50,7 +58,7 @@ final class TranscriptionAPIClient: Sendable {
 
     /// Prüft, ob der Dienst erreichbar ist. Reihenfolge: dedizierter Health-Pfad →
     /// Modell-Listing → Basis-URL ("antwortet überhaupt mit HTTP").
-    func isHealthy(endpoint: String, profile kind: BackendProfileKind) async -> Bool {
+    func isHealthy(endpoint: String, apiKey: String = "", profile kind: BackendProfileKind) async -> Bool {
         let profile = BackendProfile.profile(for: kind)
         guard let base = try? baseURL(endpoint) else { return false }
 
@@ -62,6 +70,7 @@ final class TranscriptionAPIClient: Sendable {
         for path in candidates {
             let url = path.isEmpty ? base : base.appendingPathComponent(path)
             var request = URLRequest(url: url)
+            authorize(&request, apiKey: apiKey)
             request.timeoutInterval = 5
             if let (_, response) = try? await session.data(for: request),
                let http = response as? HTTPURLResponse,
@@ -78,11 +87,12 @@ final class TranscriptionAPIClient: Sendable {
     /// Holt die auf dem Dienst verfügbaren Modelle. Versteht sowohl das OpenAI-Format
     /// ({ data: [{id}] }) als auch eine schlichte Liste ({ models: [...] } / ["a","b"]).
     /// Wirft, wenn der Dienst kein Listing anbietet → Wizard fällt auf manuelle Eingabe zurück.
-    func listModels(endpoint: String, profile kind: BackendProfileKind) async throws -> [String] {
+    func listModels(endpoint: String, apiKey: String = "", profile kind: BackendProfileKind) async throws -> [String] {
         let profile = BackendProfile.profile(for: kind)
         guard let modelsPath = profile.modelsPath else { return [] }
         let url = try baseURL(endpoint).appendingPathComponent(modelsPath)
         var request = URLRequest(url: url)
+        authorize(&request, apiKey: apiKey)
         request.timeoutInterval = 10
 
         let (data, response): (Data, URLResponse)
@@ -122,6 +132,7 @@ final class TranscriptionAPIClient: Sendable {
     func transcribe(
         fileURL: URL,
         endpoint: String,
+        apiKey: String = "",
         profile kind: BackendProfileKind,
         model: String,
         language: String
@@ -132,6 +143,7 @@ final class TranscriptionAPIClient: Sendable {
         let boundary = "Boundary-\(UUID().uuidString)"
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        authorize(&request, apiKey: apiKey)
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
         var fields = profile.extraFormFields

@@ -96,6 +96,7 @@ final class TranscriptionQueue {
                 let result = try await apiClient.transcribe(
                     fileURL: next.fileURL,
                     endpoint: settings.endpointURL,
+                    apiKey: settings.apiKey,
                     profile: settings.backendProfile,
                     model: settings.model,
                     language: settings.language.rawValue

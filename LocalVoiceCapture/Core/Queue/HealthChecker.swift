@@ -59,6 +59,7 @@ final class HealthChecker {
         }
         let healthy = await apiClient.isHealthy(
             endpoint: settings.endpointURL,
+            apiKey: settings.apiKey,
             profile: settings.backendProfile
         )
         lastChecked = Date()

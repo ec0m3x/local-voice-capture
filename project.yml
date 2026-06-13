@@ -18,8 +18,12 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: minimal
     MACOSX_DEPLOYMENT_TARGET: "15.0"
-    CODE_SIGN_IDENTITY: "-"
-    CODE_SIGNING_REQUIRED: "YES"
+    # Echtes Development-Signing (stabile Identität, Personal Team) statt Ad-hoc.
+    # Dadurch ist die Keychain-Zugriffs-ACL cdhash-unabhängig → der API-Key übersteht
+    # Rebuilds und die wiederholten Keychain-Passwort-Dialoge entfallen.
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: YU82LZJN65
+    CODE_SIGN_IDENTITY: "Apple Development"
 
 targets:
   LocalVoiceCapture:

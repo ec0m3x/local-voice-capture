@@ -16,6 +16,8 @@ struct SettingsView: View {
             Section("Transkriptions-Dienst") {
                 TextField("Endpoint-URL", text: $appState.settings.endpointURL, prompt: Text("http://gpu-node:9000"))
                     .textFieldStyle(.roundedBorder)
+                SecureField("API-Key (optional)", text: $appState.settings.apiKey, prompt: Text("Bearer-Token, falls verlangt"))
+                    .textFieldStyle(.roundedBorder)
                 Picker("Backend-Profil", selection: $appState.settings.backendProfile) {
                     ForEach(BackendProfileKind.allCases) { kind in
                         Text(kind.label).tag(kind)
@@ -150,6 +152,7 @@ struct SettingsView: View {
         do {
             let models = try await TranscriptionAPIClient().listModels(
                 endpoint: appState.settings.endpointURL,
+                apiKey: appState.settings.apiKey,
                 profile: appState.settings.backendProfile
             )
             availableModels = models

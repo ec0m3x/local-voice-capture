@@ -29,4 +29,18 @@ final class SettingsStore: @unchecked Sendable {
             defaults.set(data, forKey: Self.key)
         }
     }
+
+    /// Einmal-Migration: liefert einen API-Key, der in einer früheren App-Version noch im
+    /// Klartext im UserDefaults-Blob lag. `AppState` zieht ihn in die Keychain um und
+    /// schreibt den Blob ohne Key neu. `nil`, wenn keiner (mehr) vorhanden ist.
+    func legacyPlaintextAPIKey() -> String? {
+        queue.sync {
+            guard let data = defaults.data(forKey: Self.key),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let key = object["apiKey"] as? String,
+                  !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return nil }
+            return key
+        }
+    }
 }

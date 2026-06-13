@@ -28,10 +28,26 @@ Tests: `… xcodebuild -scheme LocalVoiceCapture test`
 | --- | --- | --- |
 | Mikrofonaufnahme | Mikrofon (TCC) | beim ersten Aufnahme-Start |
 | Systemaudio | Bildschirm- & Systemaudio-Aufnahme (TCC, via ScreenCaptureKit) | beim ersten Start einer Systemaudio-Aufnahme |
+| Mikrofon + Systemaudio (gemischt) | **beide** der obigen | beim ersten Start einer gemischten Aufnahme |
 | Benachrichtigungen | Mitteilungen | beim App-Start |
 
 Wird eine Berechtigung verweigert, zeigt die App einen Hinweis mit dem passenden Pfad
 in den Systemeinstellungen; die Queue verliert dabei nichts.
+
+### Audioquellen
+
+Im Wizard und in den Einstellungen wählbar:
+
+- **Mikrofon** – nur die eigene Stimme / Raumton.
+- **Systemaudio** – nur der System-Sound (z. B. Remote-Teilnehmer eines Online-Meetings über Lautsprecher/Kopfhörer).
+- **Mikrofon + Systemaudio (gemischt)** – beide Quellen werden synchron erfasst und in *eine* WAV-Datei gemischt. Das ist der wichtige Modus für Meeting-Mitschnitte (Teams/Zoom): nur so sind sowohl der Nutzer selbst als auch alle Remote-Teilnehmer in der Aufnahme – Voraussetzung dafür, dass die anschließende Sprecherdiarisierung alle Stimmen trennen kann.
+
+Technisch: Mikrofon via `AVAudioEngine`, Systemaudio via `ScreenCaptureKit`. Im gemischten Modus
+laufen beide Streams in einen gemeinsamen `AVAudioEngine`-Mixer-Graphen; das Systemaudio wird über
+einen `AVAudioPlayerNode` eingespeist, sodass die Engine beide Clock-Domains automatisch
+zusammenführt. Der Mixer-Ausgang wird abgegriffen und ins Zielformat geschrieben; die
+Lautsprecher-Ausgabe ist stummgeschaltet (kein Feedback). Ergebnis ist – wie bei den Einzelquellen –
+eine WAV-Datei mit 16 kHz/mono/16-bit.
 
 ## Transkriptions-Backend (separater Dienst, nicht Teil der App)
 
@@ -40,28 +56,35 @@ Die App ist **nur Client**. Erwartet wird ein diarisierungsfähiger Whisper-Dien
 auf einem GPU-Node). Da solche Dienste kein einheitliches API-Format haben, ist das
 Format als **Backend-Profil** konfigurierbar (Settings → Transkriptions-Dienst).
 
-### Profil „Diarization-Dienst" (Standard) – erwarteter Vertrag
+### Profil „Diarization-Dienst" (Standard) – verifizierter Vertrag
 
 ```
-GET  {endpoint}/health        → 200 (Health-Check; optional)
-GET  {endpoint}/models        → { "models": ["large-v3", …] }  (optional; sonst manuelle Eingabe)
-POST {endpoint}/transcribe    → multipart/form-data: file (WAV), model, language
+GET  {endpoint}/health                    → Health-Check (200)
+GET  {endpoint}/v1/models                 → Modell-Listing, OpenAI-Format (Bearer-Auth):
+                                             { "object": "list", "data": [{ "id": "large-v3", … }] }
+POST {endpoint}/v1/audio/transcriptions   → multipart/form-data:
+                                             file (WAV), model, language,
+                                             response_format=diarized_json  ← Pflicht für Diarisierung!
 ```
 
-Response:
+`/models` (ohne `v1`) und `/` liefern 404 – nicht dafür nutzen. Response des Transkriptions-Endpoints:
 
 ```json
 {
+  "text": "Hallo zusammen … Guten Morgen!",
   "language": "de",
-  "num_speakers": 2,
+  "duration": 7.1,
+  "usage": { "type": "duration", "seconds": 7 },
   "segments": [
-    { "speaker": "SPEAKER_00", "start": 0.0, "end": 4.2, "text": "Hallo zusammen …" }
+    { "id": 0, "type": "speech", "speaker": "SPEAKER_00", "start": 0.0, "end": 4.2, "text": "Hallo zusammen …" },
+    { "id": 1, "type": "speech", "speaker": "SPEAKER_01", "start": 4.5, "end": 7.1, "text": "Guten Morgen!" }
   ]
 }
 ```
 
-Weicht der eigene Dienst davon ab, reicht ein kleiner HTTP-Adapter davor – oder eine
-Anpassung an genau zwei Stellen im Code:
+`num_speakers` liefert der Dienst **nicht** – die App leitet die Sprecherzahl aus den
+distinkten `speaker`-Labels ab. Zusatzfelder (`id`, `type`, `usage`, `duration`) werden
+ignoriert. Weicht ein anderer Dienst ab, reicht eine Anpassung an genau zwei Stellen:
 `Core/API/BackendProfile.swift` (Pfade/Formfelder) und
 `Core/API/TranscriptionResponseMapper.swift` (Feld-Mapping der Response).
 

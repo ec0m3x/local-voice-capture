@@ -35,8 +35,12 @@ enum TranscriptionResponseMapper {
 
     // MARK: - Diarization-Dienst (WhisperX-/whisper-diarization-Stil)
 
-    /// Erwartet: { language, num_speakers?, segments: [{speaker, start, end, text}] }
-    /// Tolerant gegenüber fehlendem `speaker` (einzelne Segmente ohne Zuordnung).
+    /// Reale `diarized_json`-Response des Dienstes:
+    ///   { text, language?, duration?, usage?,
+    ///     segments: [{ id?, type?, speaker?, start, end, text }] }
+    /// `num_speakers` liefert der Dienst nicht – es wird aus den distinkten
+    /// Speaker-Labels abgeleitet. Zusätzliche Felder (id, type, usage …) werden
+    /// ignoriert; tolerant gegenüber fehlendem `speaker`.
     private struct DiarizationResponse: Decodable {
         struct Segment: Decodable {
             var speaker: String?
@@ -45,6 +49,7 @@ enum TranscriptionResponseMapper {
             var text: String
         }
         var language: String?
+        /// Manche Wrapper liefern `num_speakers` direkt – falls vorhanden, hat es Vorrang.
         var num_speakers: Int?
         var segments: [Segment]
     }
@@ -62,7 +67,7 @@ enum TranscriptionResponseMapper {
             )
         }
         guard !segments.isEmpty else { throw MappingError.missingFields }
-        // num_speakers ggf. aus den Labels ableiten, falls der Dienst es nicht liefert.
+        // num_speakers aus den distinkten Speaker-Labels ableiten (Dienst liefert es nicht).
         let derivedSpeakers = Set(segments.compactMap(\.speaker)).count
         return TranscriptionResult(
             segments: segments,

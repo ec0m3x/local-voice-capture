@@ -15,15 +15,20 @@ struct BackendProfile: Sendable {
     var extraFormFields: [String: String]
 
     /// Profil für den selbst gehosteten Diarization-Dienst (WhisperX / whisper-diarization).
-    /// Erwarteter Vertrag (in README dokumentiert):
-    ///   POST {endpoint}/transcribe  – multipart: file, model, language
-    ///   Response: { "language": "de", "num_speakers": 2,
-    ///               "segments": [{ "speaker": "SPEAKER_00", "start": 0.0, "end": 4.2, "text": "…" }] }
+    /// Realer, verifizierter Vertrag (in README dokumentiert):
+    ///   POST {endpoint}/v1/audio/transcriptions – multipart: file, model, language,
+    ///        response_format=diarized_json (Pflicht für die Diarisierung!)
+    ///   Response: { "text": "…", "language": "de", "duration": 12.3, "usage": {…},
+    ///               "segments": [{ "id": 0, "type": "speech", "speaker": "SPEAKER_00",
+    ///                              "start": 0.0, "end": 4.2, "text": "…" }] }
+    /// Es gibt kein `num_speakers` (wird aus den distinkten Speaker-Labels abgeleitet).
+    /// Modell-Listing über `GET /v1/models` (OpenAI-Format `{ data: [{ id }] }`, Bearer-Auth);
+    /// `/models` ohne `v1` und `/` geben dagegen 404.
     static let diarization = BackendProfile(
-        transcribePath: "/transcribe",
+        transcribePath: "/v1/audio/transcriptions",
         healthPath: "/health",
-        modelsPath: "/models",
-        extraFormFields: [:]
+        modelsPath: "/v1/models",
+        extraFormFields: ["response_format": "diarized_json"]
     )
 
     /// OpenAI-kompatibles Fallback-Profil ohne Diarisierung:

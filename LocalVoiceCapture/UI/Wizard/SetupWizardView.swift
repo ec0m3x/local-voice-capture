@@ -91,6 +91,18 @@ struct SetupWizardView: View {
             }
             .frame(maxWidth: 420)
 
+            VStack(alignment: .leading, spacing: 4) {
+                SecureField("API-Key (optional)", text: $appState.settings.apiKey, prompt: Text("Bearer-Token, falls der Dienst einen verlangt"))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 420)
+                    .onChange(of: appState.settings.apiKey) {
+                        connectionTestState = .idle
+                    }
+                Text("Wird als „Authorization: Bearer …“ gesendet. Leer lassen, wenn der Dienst keinen Key braucht.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             HStack(spacing: 10) {
                 Button("Verbindung testen") {
                     Task { await testConnection() }
@@ -237,6 +249,7 @@ struct SetupWizardView: View {
         connectionTestState = .testing
         let healthy = await TranscriptionAPIClient().isHealthy(
             endpoint: appState.settings.endpointURL,
+            apiKey: appState.settings.apiKey,
             profile: appState.settings.backendProfile
         )
         connectionTestState = healthy
@@ -254,6 +267,7 @@ struct SetupWizardView: View {
         do {
             availableModels = try await TranscriptionAPIClient().listModels(
                 endpoint: appState.settings.endpointURL,
+                apiKey: appState.settings.apiKey,
                 profile: appState.settings.backendProfile
             )
             modelListingUnavailable = availableModels.isEmpty
