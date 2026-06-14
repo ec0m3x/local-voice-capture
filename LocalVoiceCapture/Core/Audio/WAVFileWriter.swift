@@ -13,9 +13,12 @@ final class WAVFileWriter {
     static let targetSampleRate: Double = 16_000
 
     private let audioFile: AVAudioFile
-    private let converter: AVAudioConverter
-    private let sourceFormat: AVAudioFormat
     private let targetFormat: AVAudioFormat
+    /// Konverter wird lazy/adaptiv aus dem tatsächlichen Buffer-Format gebaut. Wichtig,
+    /// weil sich das Eingabeformat zur Laufzeit ändern kann (z. B. Bluetooth-Headset,
+    /// das nach dem Start von A2DP auf HFP wechselt → andere Samplerate).
+    private var converter: AVAudioConverter?
+    private var converterSourceFormat: AVAudioFormat?
     private(set) var framesWritten: AVAudioFramePosition = 0
 
     /// Aufnahmedauer in Sekunden (aus den tatsächlich geschriebenen Frames).
@@ -23,9 +26,10 @@ final class WAVFileWriter {
         Double(framesWritten) / Self.targetSampleRate
     }
 
+    /// `sourceFormat` ist nur ein Hinweis auf das erwartete Eingabeformat; der Konverter
+    /// wird beim ersten Schreiben aus dem echten Buffer-Format gebaut und bei Format-
+    /// wechseln neu erstellt.
     init(outputURL: URL, sourceFormat: AVAudioFormat) throws {
-        self.sourceFormat = sourceFormat
-
         guard let target = AVAudioFormat(
             commonFormat: .pcmFormatInt16,
             sampleRate: Self.targetSampleRate,
@@ -37,13 +41,6 @@ final class WAVFileWriter {
             ])
         }
         targetFormat = target
-
-        guard let converter = AVAudioConverter(from: sourceFormat, to: target) else {
-            throw NSError(domain: "WAVFileWriter", code: 2, userInfo: [
-                NSLocalizedDescriptionKey: "Audio-Konverter konnte nicht erstellt werden."
-            ])
-        }
-        self.converter = converter
 
         // AVAudioFile leitet das Containerformat (WAVE) aus der .wav-Endung ab.
         audioFile = try AVAudioFile(
@@ -64,7 +61,14 @@ final class WAVFileWriter {
 
     /// Konvertiert einen Eingangs-Buffer (Downmix + Resampling) und hängt ihn an die Datei an.
     func write(_ buffer: AVAudioPCMBuffer) throws {
-        let ratio = Self.targetSampleRate / sourceFormat.sampleRate
+        // Konverter aus dem ECHTEN Buffer-Format bauen bzw. bei Formatwechsel neu erstellen.
+        if converter == nil || converterSourceFormat?.isEqual(buffer.format) == false {
+            converter = AVAudioConverter(from: buffer.format, to: targetFormat)
+            converterSourceFormat = buffer.format
+        }
+        guard let converter else { return }
+
+        let ratio = Self.targetSampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
         guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else {
             return

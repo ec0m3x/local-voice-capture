@@ -32,6 +32,7 @@ final class MicrophoneRecorder: AudioRecorder {
 
     private var engine: AVAudioEngine?
     private let writerBox = WriterBox()
+    private var configObserver: NSObjectProtocol?
 
     private(set) var isRecording = false
 
@@ -48,25 +49,50 @@ final class MicrophoneRecorder: AudioRecorder {
 
         let engine = AVAudioEngine()
         let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        writerBox.set(try WAVFileWriter(outputURL: outputURL, sourceFormat: format))
+        writerBox.set(try WAVFileWriter(outputURL: outputURL, sourceFormat: input.inputFormat(forBus: 0)))
 
-        // @Sendable-Tap-Block: nicht main-actor-isoliert, greift nur über die
-        // Sendable-Box auf den Writer zu (siehe WriterBox-Doku).
+        installTap(on: input)
+        engine.prepare()
+        try engine.start()
+        self.engine = engine
+        isRecording = true
+
+        // Geräte-/Formatwechsel (z. B. Bluetooth A2DP → HFP nach dem Start) abfangen:
+        // Tap + Engine mit dem neuen Format neu aufsetzen, sonst zieht die Engine kein
+        // Audio (stille Aufnahme) und das Headset fällt aus dem HFP-Modus zurück.
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.handleConfigurationChange() }
+        }
+    }
+
+    /// @Sendable-Tap-Block: nicht main-actor-isoliert, greift nur über die Sendable-Box
+    /// auf den Writer zu. `format: nil` → echtes Laufzeit-Format (robust für Bluetooth).
+    private func installTap(on input: AVAudioInputNode) {
         let box = writerBox
         let tapBlock: @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void = { buffer, _ in
             box.write(buffer)
         }
-        input.installTap(onBus: 0, bufferSize: 4096, format: format, block: tapBlock)
+        input.installTap(onBus: 0, bufferSize: 4096, format: nil, block: tapBlock)
+    }
 
+    private func handleConfigurationChange() {
+        guard isRecording, let engine else { return }
+        let input = engine.inputNode
+        input.removeTap(onBus: 0)
+        installTap(on: input)
         engine.prepare()
-        try engine.start()
-
-        self.engine = engine
-        isRecording = true
+        if !engine.isRunning { try? engine.start() }
     }
 
     func stop() async -> TimeInterval {
+        if let configObserver {
+            NotificationCenter.default.removeObserver(configObserver)
+            self.configObserver = nil
+        }
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         let duration = writerBox.duration

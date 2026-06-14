@@ -43,6 +43,7 @@ final class LiveTranscriber {
     @ObservationIgnored private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
     @ObservationIgnored private var resultsTask: Task<Void, Never>?
     @ObservationIgnored private var feeder: AudioFeeder?
+    @ObservationIgnored private var configObserver: NSObjectProtocol?
     @ObservationIgnored private var debugTask: Task<Void, Never>?
     @ObservationIgnored private var formatDebug = ""
     @ObservationIgnored private var resultCount = 0
@@ -263,21 +264,57 @@ final class LiveTranscriber {
         let feeder = AudioFeeder(targetFormat: analyzerFormat, continuation: continuation)
         self.feeder = feeder
 
-        // @Sendable-Tap-Block: nicht main-actor-isoliert (läuft auf dem Audio-Thread),
-        // arbeitet nur über die Sendable AudioFeeder-Box. Tap-Format = nil: die Engine
-        // nutzt das echte Laufzeit-Format des Eingangs (robust für Bluetooth, wo das
-        // vorab gelesene Format abweichen kann).
+        installTap(on: input, feeder: feeder)
+        engine.prepare()
+        try engine.start()
+        self.engine = engine
+
+        // Bei einem Geräte-/Format-Wechsel (z. B. Bluetooth A2DP → HFP nach dem Start)
+        // stoppt die Engine und das Eingabeformat ändert sich. Darauf reagieren und den
+        // Tap + die Engine mit dem neuen Format neu aufsetzen – sonst zieht die Engine
+        // kein Audio und der HFP-Modus fällt nach 1–2 s wieder ab.
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.handleConfigurationChange() }
+        }
+    }
+
+    /// Installiert den Mikrofon-Tap. `format: nil` → die Engine nutzt das echte
+    /// Laufzeit-Format des Eingangs (robust für Bluetooth, wo es sich bei HFP ändert).
+    /// Der `@Sendable`-Block ist nicht main-actor-isoliert und greift nur über die
+    /// Sendable AudioFeeder-Box zu.
+    private func installTap(on input: AVAudioInputNode, feeder: AudioFeeder) {
         let tapBlock: @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void = { buffer, _ in
             feeder.feed(buffer)
         }
         input.installTap(onBus: 0, bufferSize: 4096, format: nil, block: tapBlock)
+    }
 
+    private func handleConfigurationChange() {
+        guard isActive, let engine, let feeder else { return }
+        let input = engine.inputNode
+        let inFormat = input.inputFormat(forBus: 0)
+        formatDebug = "in \(Int(inFormat.sampleRate))Hz/\(inFormat.channelCount)ch (reconfig)"
+        liveLog.notice("LIVE configuration change → \(self.formatDebug, privacy: .public)")
+
+        input.removeTap(onBus: 0)
+        installTap(on: input, feeder: feeder)
         engine.prepare()
-        try engine.start()
-        self.engine = engine
+        do {
+            if !engine.isRunning { try engine.start() }
+        } catch {
+            liveLog.error("LIVE reconfigure start failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     private func stopEngine() {
+        if let configObserver {
+            NotificationCenter.default.removeObserver(configObserver)
+            self.configObserver = nil
+        }
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
