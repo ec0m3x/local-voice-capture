@@ -3,21 +3,17 @@ name: LocalVoiceCapture
 options:
   bundleIdPrefix: de.sks-concept
   deploymentTarget:
-    macOS: "15.0"
+    # macOS 26+: Live-Transkription nutzt das native SpeechAnalyzer/SpeechTranscriber.
+    macOS: "26.0"
   createIntermediateGroups: true
-
-packages:
-  WhisperKit:
-    url: https://github.com/argmaxinc/WhisperKit
-    from: 0.9.0
 
 settings:
   base:
-    # Apple Silicon only (WhisperKit/CoreML – mit dem Nutzer abgestimmt)
+    # Apple Silicon only
     ARCHS: arm64
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
     # Echtes Development-Signing (stabile Identität, Personal Team) statt Ad-hoc.
     # Dadurch ist die Keychain-Zugriffs-ACL cdhash-unabhängig → der API-Key übersteht
     # Rebuilds und die wiederholten Keychain-Passwort-Dialoge entfallen.
@@ -31,8 +27,6 @@ targets:
     platform: macOS
     sources:
       - path: LocalVoiceCapture
-    dependencies:
-      - package: WhisperKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.sks-concept.LocalVoiceCapture

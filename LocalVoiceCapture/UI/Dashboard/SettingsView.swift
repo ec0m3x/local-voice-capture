@@ -132,9 +132,8 @@ struct SettingsView: View {
             }
 
             Section("Live-Transkription (on-device)") {
-                TextField("WhisperKit-Modell", text: $appState.settings.liveModel, prompt: Text("openai_whisper-base"))
-                    .textFieldStyle(.roundedBorder)
-                Text("Kleines Modell = schneller; das Modell wird beim ersten Start des Live-Modus heruntergeladen.")
+                LabeledContent("Engine", value: "Apple SpeechAnalyzer (nativ)")
+                Text("Läuft vollständig lokal in der eingestellten Sprache. Das Sprachmodell wird beim ersten Start einmalig vom System geladen – danach offline, ohne Cloud.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

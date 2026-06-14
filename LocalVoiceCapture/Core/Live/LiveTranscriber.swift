@@ -1,203 +1,276 @@
 import AVFoundation
 import Foundation
 import Observation
-import WhisperKit
+import os
+import Speech
 
-/// Live-Transkription on-device über WhisperKit (CoreML, Apple Silicon).
+/// Diagnose-Logger (sichtbar via `log stream --predicate 'subsystem == "de.sks-concept.LocalVoiceCapture"'`).
+private let liveLog = Logger(subsystem: "de.sks-concept.LocalVoiceCapture", category: "live")
+
+/// Live-Transkription **on-device** über Apples natives `SpeechAnalyzer` /
+/// `SpeechTranscriber` (macOS 26+, dieselbe Technik wie die System-Live-Transkription).
 ///
-/// Architektur (Spezifikation §6): Es wird **nichts gespeichert** – das Mikrofon-
-/// Signal wird in einem Ring-Puffer gesammelt und in kurzen Abständen erneut
-/// transkribiert ("rolling hypothesis"). Überschreitet der Puffer ~30 s (Whisper-
-/// Fenstergröße), wird der bisherige Text festgeschrieben und der Puffer geleert.
-/// Keine Diarisierung – hier zählt nur schneller Live-Text.
+/// Spezifikation §6: Es wird **nichts gespeichert** und nichts in die Cloud gesendet –
+/// die Erkennung läuft vollständig lokal. Das Sprachmodell wird beim ersten Start
+/// einmalig vom System heruntergeladen (`AssetInventory`) und danach offline genutzt.
+/// Der Transcriber liefert einen Strom aus vorläufigen (volatile) und finalisierten
+/// Ergebnissen; daraus bauen wir den Live-Text auf.
 @MainActor
 @Observable
 final class LiveTranscriber {
     enum State: Equatable {
         case idle
-        case loadingModel   // Modell-Download/-Kompilierung beim ersten Start
+        case loadingModel   // Sprachmodell wird (einmalig) vom System geladen
         case listening
         case failed(String)
     }
 
     private(set) var state: State = .idle
-    /// Festgeschriebener Text (abgeschlossene 30-s-Fenster).
+    /// Finalisierter Text (stabil, ändert sich nicht mehr).
     private(set) var committedText: String = ""
-    /// Aktuelle Hypothese für das laufende Fenster.
+    /// Aktuelle, noch vorläufige Hypothese.
     private(set) var hypothesisText: String = ""
 
-    /// Gesamter anzeigbarer Text (für Popup + Copy-Button).
     var fullText: String {
         [committedText, hypothesisText]
             .filter { !$0.isEmpty }
             .joined(separator: " ")
     }
 
-    @ObservationIgnored private let whisperEngine = WhisperEngine()
     @ObservationIgnored private var engine: AVAudioEngine?
-    @ObservationIgnored private var transcribeTask: Task<Void, Never>?
-    @ObservationIgnored private let sampleBuffer = SampleBuffer()
+    @ObservationIgnored private var analyzer: SpeechAnalyzer?
+    @ObservationIgnored private var transcriber: SpeechTranscriber?
+    @ObservationIgnored private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
+    @ObservationIgnored private var resultsTask: Task<Void, Never>?
+    @ObservationIgnored private var feeder: AudioFeeder?
+    @ObservationIgnored private var debugTask: Task<Void, Never>?
+    @ObservationIgnored private var formatDebug = ""
+    @ObservationIgnored private var resultCount = 0
 
-    /// Kapselt die WhisperKit-Instanz außerhalb jeder Actor-Isolation: WhisperKits
-    /// API ist `nonisolated async` und die Klasse nicht Sendable – jeder Aufruf aus
-    /// einem Actor heraus würde die Region-Analyse von Swift 6 verletzen. Diese
-    /// Engine ist deshalb selbst nicht isoliert (@unchecked Sendable); die Aufrufe
-    /// erfolgen ausschließlich seriell aus der Transkriptions-Schleife des
-    /// LiveTranscribers, die Instanz wird nie herausgereicht.
-    private final class WhisperEngine: @unchecked Sendable {
-        private var whisperKit: WhisperKit?
-        private var loadedModelName: String?
-
-        func load(model: String) async throws {
-            if whisperKit == nil || loadedModelName != model {
-                // WhisperKit lädt das Modell selbst herunter und cacht es lokal.
-                whisperKit = try await WhisperKit(WhisperKitConfig(model: model))
-                loadedModelName = model
-            }
-        }
-
-        func transcribe(samples: [Float], language: String) async throws -> String {
-            guard let whisperKit else { return "" }
-            let options = DecodingOptions(
-                task: .transcribe,
-                language: language,
-                temperature: 0,
-                withoutTimestamps: true
-            )
-            let results = try await whisperKit.transcribe(audioArray: samples, decodeOptions: options)
-            return results.map(\.text).joined(separator: " ")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-    }
-
-    /// Thread-sicherer Sammelpuffer für 16-kHz-Float-Samples (Tap-Thread → Task).
-    private final class SampleBuffer: @unchecked Sendable {
-        private let lock = NSLock()
-        private var samples: [Float] = []
-
-        func append(_ newSamples: [Float]) {
-            lock.lock(); defer { lock.unlock() }
-            samples.append(contentsOf: newSamples)
-        }
-
-        func snapshot() -> [Float] {
-            lock.lock(); defer { lock.unlock() }
-            return samples
-        }
-
-        func reset() {
-            lock.lock(); defer { lock.unlock() }
-            samples.removeAll()
-        }
-    }
-
-    /// Konvertiert die Mikrofon-Tap-Buffer auf 16 kHz Mono-Float und hängt sie an den
-    /// `SampleBuffer`. `@unchecked Sendable`, weil `AVAudioConverter` nicht Sendable ist,
-    /// aber ausschließlich seriell vom Tap-Thread benutzt wird. Entscheidend: Dadurch kann
-    /// der Tap-Block `@Sendable` (nicht main-actor-isoliert) sein – sonst löst die
-    /// Swift-Runtime beim Aufruf auf dem Audio-Thread eine Isolations-Assertion aus
-    /// (Crash, identisch zum früheren MicrophoneRecorder-Bug).
-    private final class TapConverter: @unchecked Sendable {
-        private let converter: AVAudioConverter
-        private let targetFormat: AVAudioFormat
-        private let sourceSampleRate: Double
-        private let sink: SampleBuffer
-
-        init?(sourceFormat: AVAudioFormat, sink: SampleBuffer) {
-            guard let targetFormat = AVAudioFormat(
-                commonFormat: .pcmFormatFloat32,
-                sampleRate: 16_000,
-                channels: 1,
-                interleaved: false
-            ), let converter = AVAudioConverter(from: sourceFormat, to: targetFormat) else {
-                return nil
-            }
-            self.converter = converter
-            self.targetFormat = targetFormat
-            self.sourceSampleRate = sourceFormat.sampleRate
-            self.sink = sink
-        }
-
-        func process(_ pcmBuffer: AVAudioPCMBuffer) {
-            let ratio = 16_000.0 / sourceSampleRate
-            let capacity = AVAudioFrameCount(Double(pcmBuffer.frameLength) * ratio) + 64
-            guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { return }
-            var consumed = false
-            _ = converter.convert(to: outBuffer, error: nil) { _, inputStatus in
-                if consumed {
-                    inputStatus.pointee = .noDataNow
-                    return nil
-                }
-                consumed = true
-                inputStatus.pointee = .haveData
-                return pcmBuffer
-            }
-            guard outBuffer.frameLength > 0, let channel = outBuffer.floatChannelData?[0] else { return }
-            sink.append(Array(UnsafeBufferPointer(start: channel, count: Int(outBuffer.frameLength))))
-        }
-    }
-
-    // MARK: - Lebenszyklus
-
-    /// Startet den Live-Modus. Lädt beim ersten Mal das WhisperKit-Modell
-    /// (Download von Hugging Face, danach lokal gecacht).
-    func start(model: String, language: String) async {
-        guard !isActive else { return }
-        committedText = ""
-        hypothesisText = ""
-
-        do {
-            // Modell beim ersten Mal laden (Download + CoreML-Kompilierung); ein
-            // granularer Download-Fortschritt ist über die einfache Init-API
-            // nicht verfügbar → die UI zeigt einen unbestimmten Spinner.
-            state = .loadingModel
-            try await whisperEngine.load(model: model)
-
-            try startEngine()
-            state = .listening
-            startTranscriptionLoop(language: language)
-        } catch {
-            state = .failed(error.localizedDescription)
-            stopEngine()
-        }
-    }
-
-    func stop() {
-        transcribeTask?.cancel()
-        transcribeTask = nil
-        stopEngine()
-        // Text bleibt stehen (Spezifikation): Popup zeigt ihn weiter an, bis der
-        // Nutzer es schließt; erst der nächste start() setzt ihn zurück.
-        if hypothesisText.isEmpty == false {
-            committedText = fullText
-            hypothesisText = ""
-        }
-        state = .idle
-    }
+    /// Warnung, wenn vom gewählten Eingang kein Audio kommt (z. B. Bluetooth-Headset
+    /// im A2DP-Modus, das dem System kein Mikrofon-Signal liefert).
+    private(set) var inputWarning: String?
 
     var isActive: Bool {
         state == .listening || state == .loadingModel
     }
 
+    /// Wandelt die Mikrofon-Tap-Buffer in das Analyzer-Format und speist sie in den
+    /// Eingabe-Stream. `@unchecked Sendable`, weil `AVAudioConverter` nicht Sendable ist,
+    /// aber nur seriell vom Tap-Thread benutzt wird – so kann der Tap-Block `@Sendable`
+    /// (nicht main-actor-isoliert) sein (sonst Isolations-Crash auf dem Audio-Thread).
+    private final class AudioFeeder: @unchecked Sendable {
+        private let lock = NSLock()
+        private let targetFormat: AVAudioFormat
+        private let continuation: AsyncStream<AnalyzerInput>.Continuation
+        private var converter: AVAudioConverter?
+        private var converterSourceFormat: AVAudioFormat?
+        private var fedCount = 0
+
+        var fedSnapshot: Int {
+            lock.lock(); defer { lock.unlock() }
+            return fedCount
+        }
+
+        init(targetFormat: AVAudioFormat,
+             continuation: AsyncStream<AnalyzerInput>.Continuation) {
+            self.targetFormat = targetFormat
+            self.continuation = continuation
+        }
+
+        func feed(_ buffer: AVAudioPCMBuffer) {
+            lock.lock(); defer { lock.unlock() }
+            // Konverter lazy aus dem ECHTEN Buffer-Format bauen (für Bluetooth wichtig:
+            // das Laufzeit-Format steht erst beim ersten Buffer fest und kann vom vorab
+            // gelesenen abweichen).
+            if converter == nil || converterSourceFormat?.isEqual(buffer.format) == false {
+                converter = AVAudioConverter(from: buffer.format, to: targetFormat)
+                converterSourceFormat = buffer.format
+            }
+            guard let converter else { return }
+
+            let ratio = targetFormat.sampleRate / buffer.format.sampleRate
+            let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 1024
+            guard let out = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { return }
+            var consumed = false
+            var error: NSError?
+            converter.convert(to: out, error: &error) { _, status in
+                if consumed { status.pointee = .noDataNow; return nil }
+                consumed = true
+                status.pointee = .haveData
+                return buffer
+            }
+            guard error == nil, out.frameLength > 0 else {
+                liveLog.error("LIVE feed convert failed: \(String(describing: error), privacy: .public)")
+                return
+            }
+            continuation.yield(AnalyzerInput(buffer: out))
+            fedCount += 1
+            if fedCount % 50 == 1 { liveLog.notice("LIVE fed \(self.fedCount) buffers") }
+        }
+    }
+
+    // MARK: - Lebenszyklus
+
+    /// `nonisolated`: Der Completion-Handler von `requestAuthorization` ist nicht
+    /// `@Sendable` und wird auf einer Hintergrund-Queue aufgerufen. In einer
+    /// nonisolated-Funktion ist der Closure nicht main-actor-isoliert → keine
+    /// Isolations-Assertion (sonst Crash). `continuation.resume` ist thread-sicher.
+    private nonisolated static func requestSpeechAuthorization() async -> Bool {
+        await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { status in
+                continuation.resume(returning: status == .authorized)
+            }
+        }
+    }
+
+    func start(localeIdentifier: String) async {
+        liveLog.notice("LIVE start() called, isActive=\(self.isActive), state=\(String(describing: self.state), privacy: .public)")
+        guard !isActive else { return }
+        committedText = ""
+        hypothesisText = ""
+        resultCount = 0
+        inputWarning = nil
+
+        do {
+            // Spracherkennungs-Berechtigung (Info.plist: NSSpeechRecognitionUsageDescription).
+            let authorized = await Self.requestSpeechAuthorization()
+            guard authorized else {
+                state = .failed("Spracherkennung nicht erlaubt. Bitte in den Systemeinstellungen → Datenschutz & Sicherheit → Spracherkennung freigeben.")
+                return
+            }
+
+            let supported = await SpeechTranscriber.supportedLocales
+            let installed = await SpeechTranscriber.installedLocales
+            liveLog.notice("LIVE auth=\(authorized) requested=\(localeIdentifier, privacy: .public)")
+            liveLog.notice("LIVE supported=\(supported.map { $0.identifier(.bcp47) }.joined(separator: ","), privacy: .public)")
+            liveLog.notice("LIVE installed=\(installed.map { $0.identifier(.bcp47) }.joined(separator: ","), privacy: .public)")
+
+            let locale = Locale(identifier: localeIdentifier)
+            let transcriber = SpeechTranscriber(
+                locale: locale,
+                transcriptionOptions: [],
+                reportingOptions: [.volatileResults],
+                attributeOptions: []
+            )
+
+            // Modell beim ersten Mal (system-verwaltet) installieren.
+            state = .loadingModel
+            try await ensureModelInstalled(for: transcriber, locale: locale)
+            liveLog.notice("LIVE model ensured")
+
+            let analyzer = SpeechAnalyzer(modules: [transcriber])
+            guard let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+                liveLog.error("LIVE no analyzer format")
+                state = .failed("Kein kompatibles Audioformat für die Spracherkennung verfügbar.")
+                return
+            }
+            liveLog.notice("LIVE analyzerFormat=\(analyzerFormat.description, privacy: .public)")
+
+            let (inputSequence, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+            self.transcriber = transcriber
+            self.analyzer = analyzer
+            self.inputContinuation = continuation
+
+            // Reihenfolge: erst Ergebnis-Loop + Analyzer starten, DANN Audio füttern.
+            startResultsLoop(transcriber: transcriber)
+            try await analyzer.start(inputSequence: inputSequence)
+            try startEngine(analyzerFormat: analyzerFormat, continuation: continuation)
+            liveLog.notice("LIVE engine started, listening")
+            startMonitorTask()
+            state = .listening
+        } catch {
+            state = .failed(error.localizedDescription)
+            teardown()
+        }
+    }
+
+    func stop() {
+        resultsTask?.cancel()
+        resultsTask = nil
+        debugTask?.cancel()
+        debugTask = nil
+        feeder = nil
+        inputContinuation?.finish()
+        inputContinuation = nil
+        // Text bleibt stehen (Spezifikation): Popup zeigt ihn weiter, bis es geschlossen
+        // wird; erst der nächste start() setzt ihn zurück.
+        if !hypothesisText.isEmpty {
+            committedText = fullText
+            hypothesisText = ""
+        }
+        let finishing = analyzer
+        Task { try? await finishing?.finalizeAndFinishThroughEndOfInput() }
+        analyzer = nil
+        transcriber = nil
+        stopEngine()
+        state = .idle
+    }
+
+    private func teardown() {
+        resultsTask?.cancel(); resultsTask = nil
+        debugTask?.cancel(); debugTask = nil
+        inputContinuation?.finish(); inputContinuation = nil
+        analyzer = nil
+        transcriber = nil
+        feeder = nil
+        stopEngine()
+    }
+
+    /// Überwacht, ob Audio vom Eingang ankommt. Bleibt die gefütterte Buffer-Anzahl
+    /// nach ~2 s bei 0 (z. B. Bluetooth-Headset im A2DP-Modus ohne Mikrofon), wird eine
+    /// verständliche Warnung gesetzt; sobald Audio fließt, verschwindet sie wieder.
+    private func startMonitorTask() {
+        debugTask?.cancel()
+        debugTask = Task { [weak self] in
+            var ticks = 0
+            while !Task.isCancelled {
+                guard let self else { return }
+                let fed = self.feeder?.fedSnapshot ?? 0
+                ticks += 1
+                if fed > 0 {
+                    self.inputWarning = nil
+                } else if ticks >= 5 {
+                    self.inputWarning = "Vom gewählten Mikrofon kommt kein Audio. Bluetooth-Headsets liefern dem System oft kein Mikrofon-Signal (A2DP-Modus) – bitte das interne Mikrofon verwenden."
+                }
+                try? await Task.sleep(for: .milliseconds(400))
+            }
+        }
+    }
+
+    // MARK: - Modell
+
+    private func ensureModelInstalled(for transcriber: SpeechTranscriber, locale: Locale) async throws {
+        let installed = await SpeechTranscriber.installedLocales
+        let target = locale.identifier(.bcp47)
+        if installed.contains(where: { $0.identifier(.bcp47) == target }) { return }
+
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            try await request.downloadAndInstall()
+        }
+    }
+
     // MARK: - Audio
 
-    private func startEngine() throws {
+    private func startEngine(analyzerFormat: AVAudioFormat,
+                             continuation: AsyncStream<AnalyzerInput>.Continuation) throws {
         let engine = AVAudioEngine()
         let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
+        let inFormat = input.inputFormat(forBus: 0)
+        formatDebug = "in \(Int(inFormat.sampleRate))Hz/\(inFormat.channelCount)ch → \(Int(analyzerFormat.sampleRate))Hz/\(analyzerFormat.channelCount)ch"
+        liveLog.notice("LIVE \(self.formatDebug, privacy: .public)")
 
-        guard let tapConverter = TapConverter(sourceFormat: format, sink: sampleBuffer) else {
-            throw NSError(domain: "LiveTranscriber", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Audio-Konverter für Live-Transkription konnte nicht erstellt werden."
-            ])
-        }
+        let feeder = AudioFeeder(targetFormat: analyzerFormat, continuation: continuation)
+        self.feeder = feeder
 
         // @Sendable-Tap-Block: nicht main-actor-isoliert (läuft auf dem Audio-Thread),
-        // arbeitet nur über die Sendable TapConverter-Box – sonst Isolations-Crash.
-        let tapBlock: @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void = { pcmBuffer, _ in
-            tapConverter.process(pcmBuffer)
+        // arbeitet nur über die Sendable AudioFeeder-Box. Tap-Format = nil: die Engine
+        // nutzt das echte Laufzeit-Format des Eingangs (robust für Bluetooth, wo das
+        // vorab gelesene Format abweichen kann).
+        let tapBlock: @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void = { buffer, _ in
+            feeder.feed(buffer)
         }
-        input.installTap(onBus: 0, bufferSize: 4096, format: format, block: tapBlock)
+        input.installTap(onBus: 0, bufferSize: 4096, format: nil, block: tapBlock)
 
         engine.prepare()
         try engine.start()
@@ -208,39 +281,39 @@ final class LiveTranscriber {
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
-        sampleBuffer.reset()
     }
 
-    // MARK: - Transkriptions-Schleife
+    // MARK: - Ergebnis-Strom
 
-    private func startTranscriptionLoop(language: String) {
-        transcribeTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1.5))
-                guard let self, !Task.isCancelled else { return }
-                await self.transcribeCurrentBuffer(language: language)
+    private func startResultsLoop(transcriber: SpeechTranscriber) {
+        resultsTask = Task { [weak self] in
+            do {
+                liveLog.notice("LIVE results loop started")
+                for try await result in transcriber.results {
+                    guard let self else { return }
+                    let text = String(result.text.characters)
+                    resultCount += 1
+                    liveLog.notice("LIVE result isFinal=\(result.isFinal) text=\(text, privacy: .public)")
+                    if result.isFinal {
+                        self.appendFinal(text)
+                    } else {
+                        self.updateHypothesis(text)
+                    }
+                }
+            } catch {
+                // Stiller Abbruch (z. B. beim Stoppen) – kein Fehlerzustand nötig.
             }
         }
     }
 
-    private func transcribeCurrentBuffer(language: String) async {
-        let samples = sampleBuffer.snapshot()
-        // Mindestens 1 s Audio, sonst liefert Whisper nur Rauschen.
-        guard samples.count >= 16_000 else { return }
+    private func appendFinal(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { hypothesisText = ""; return }
+        committedText = committedText.isEmpty ? trimmed : committedText + " " + trimmed
+        hypothesisText = ""
+    }
 
-        do {
-            let text = try await whisperEngine.transcribe(samples: samples, language: language)
-            guard state == .listening else { return }
-            hypothesisText = text
-
-            // Whisper-Fenster ist 30 s: Puffer festschreiben und neu beginnen.
-            if samples.count >= 28 * 16_000 {
-                committedText = fullText
-                hypothesisText = ""
-                sampleBuffer.reset()
-            }
-        } catch {
-            // Einzelne fehlgeschlagene Durchläufe ignorieren (nächster Tick versucht es erneut).
-        }
+    private func updateHypothesis(_ text: String) {
+        hypothesisText = text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

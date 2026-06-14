@@ -13,6 +13,11 @@ struct LivePopupView: View {
             header
             Divider()
             content
+            if let warning = appState.liveTranscriber.inputWarning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
         }
         .padding(12)
         .frame(width: 320, height: 220, alignment: .topLeading)
@@ -56,7 +61,7 @@ struct LivePopupView: View {
         case .loadingModel:
             VStack(spacing: 8) {
                 ProgressView()
-                Text("Whisper-Modell wird geladen…\n(beim ersten Mal: Download)")
+                Text("Sprachmodell wird geladen…\n(beim ersten Mal: einmaliger System-Download)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

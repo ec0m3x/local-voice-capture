@@ -23,10 +23,12 @@
 	<!-- Berechtigungs-Texte: macOS zeigt diese im jeweiligen System-Dialog an. -->
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Local Voice Capture benötigt Zugriff auf das Mikrofon, um Sprachaufnahmen für die Transkription zu erstellen.</string>
-	<!-- Systemaudio läuft über ScreenCaptureKit und erfordert die TCC-Berechtigung
-	     „Bildschirm- &amp; Systemaudio-Aufnahme" (Systemeinstellungen → Datenschutz). -->
+	<!-- Systemaudio läuft über die Core-Audio-Process-Tap-API (keine Bildschirmaufnahme). -->
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Local Voice Capture benötigt Zugriff auf das Systemaudio, um System-Sound aufzunehmen und zu transkribieren.</string>
+	<!-- Live-Transkription on-device über das native SpeechAnalyzer/SpeechTranscriber. -->
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Local Voice Capture nutzt die on-device-Spracherkennung für die Live-Transkription. Es werden keine Audiodaten an Apple gesendet.</string>
 	<!-- Die App lebt primär im Floating Button; kein Dock-Icon-Zwang wäre via LSUIElement
 	     möglich, wir behalten das Dock-Icon aber für einfachen Zugriff auf das Dashboard. -->
 </dict>

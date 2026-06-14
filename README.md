@@ -2,9 +2,9 @@
 
 Native macOS-App (SwiftUI + AppKit) zum Aufnehmen, lokalen Speichern und Transkribieren
 von Audio über einen **selbst gehosteten, diarisierungsfähigen Whisper-Dienst** – plus
-**Live-Transkription on-device** (WhisperKit/CoreML).
+**Live-Transkription on-device** über Apples natives `SpeechAnalyzer`/`SpeechTranscriber`.
 
-- **Zielplattform:** macOS 15+, Apple Silicon only
+- **Zielplattform:** macOS 26+, Apple Silicon only
 - **Floating Button** (always-on-top): Start/Stop, Modus-Wahl (Aufnahme / Live), Status, Dashboard-Zugriff
 - **Queue mit Health-Check:** Aufnahmen werden gepuffert und automatisch transkribiert,
   sobald der Dienst erreichbar ist (Check alle 15 Minuten + bei Start und nach jeder Aufnahme).
@@ -132,11 +132,13 @@ Dateiname: `yyyy-MM-dd_HH-mm-ss.wav`.
 LocalVoiceCapture/
 ├── App/    – Einstieg + AppState (Fassade Core ↔ UI)
 ├── Core/   – UI-frei, für spätere Android-Portierung (Kotlin) vorgesehen:
-│            Models, Audio (AVAudioEngine/ScreenCaptureKit), Queue + HealthChecker,
-│            API-Client (profilgesteuert), LiveTranscriber (WhisperKit), Persistenz
+│            Models, Audio (AVAudioEngine/Core-Audio-Tap), Queue + HealthChecker,
+│            API-Client (profilgesteuert), LiveTranscriber (SpeechAnalyzer), Persistenz
 ├── UI/     – SwiftUI + AppKit: FloatingButton (NSPanel), LivePopup, Dashboard, Wizard
 └── Support – Benachrichtigungen
 ```
 
-Die Live-Transkription lädt ihr WhisperKit-Modell beim ersten Start des Live-Modus
-herunter (Hugging Face, danach lokal gecacht) und speichert **keine** Aufnahme.
+Die Live-Transkription läuft on-device über Apples natives `SpeechAnalyzer`/
+`SpeechTranscriber` (macOS 26+). Das Sprachmodell wird beim ersten Start einmalig
+**vom System** geladen (kein HuggingFace-Download), danach offline; es wird **keine**
+Aufnahme gespeichert und **nichts** in die Cloud gesendet.

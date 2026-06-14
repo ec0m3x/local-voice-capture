@@ -59,7 +59,28 @@ final class AppState {
 
     // MARK: - UI-Zustand
 
-    var captureMode: CaptureMode = .record
+    /// Im Live-Modus wird immer das Mikrofon genutzt. Beim Wechsel in den Live-Modus
+    /// setzen wir die Audioquelle auf Mikrofon und merken die vorherige Aufnahme-Quelle,
+    /// um sie beim Zurückwechseln in den Aufnahme-Modus wiederherzustellen.
+    var captureMode: CaptureMode = .record {
+        didSet {
+            guard captureMode != oldValue else { return }
+            switch captureMode {
+            case .live:
+                if settings.audioSource != .microphone {
+                    sourceBeforeLive = settings.audioSource
+                    settings.audioSource = .microphone
+                }
+            case .record:
+                if let previous = sourceBeforeLive {
+                    settings.audioSource = previous
+                    sourceBeforeLive = nil
+                }
+            }
+        }
+    }
+    /// Gemerkte Aufnahme-Quelle vor dem Wechsel in den Live-Modus.
+    @ObservationIgnored private var sourceBeforeLive: AudioSource?
     private(set) var isRecording = false
     private(set) var recordingStartedAt: Date?
     var lastErrorMessage: String?
@@ -195,6 +216,18 @@ final class AppState {
         let micName = FileStore.audioFileName(for: startedAt)
         let micURL = directory.appendingPathComponent(micName)
 
+        // Kein Audio aufgenommen (z. B. Bluetooth-Mikrofon im A2DP-Modus liefert dem
+        // System kein Signal): stille Datei(en) verwerfen und warnen, statt eine leere
+        // Aufnahme in die Queue zu legen.
+        if duration < 0.2 {
+            try? FileManager.default.removeItem(at: micURL)
+            if source == .meeting {
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(Self.systemTrackName(for: micName)))
+            }
+            lastErrorMessage = "Die Aufnahme enthielt kein Audio – vom gewählten Eingang kam kein Signal (z. B. Bluetooth-Mikrofon im A2DP-Modus). Bitte das interne Mikrofon verwenden."
+            return
+        }
+
         let recording: Recording
         if source == .meeting {
             let systemName = Self.systemTrackName(for: micName)
@@ -231,10 +264,7 @@ final class AppState {
         } else {
             isLivePopupVisible = true
             Task {
-                await liveTranscriber.start(
-                    model: settings.liveModel,
-                    language: settings.language.rawValue
-                )
+                await liveTranscriber.start(localeIdentifier: settings.language.localeIdentifier)
             }
         }
     }

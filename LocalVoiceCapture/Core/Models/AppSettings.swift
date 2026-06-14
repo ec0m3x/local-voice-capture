@@ -56,6 +56,14 @@ enum TranscriptLanguage: String, Codable, CaseIterable, Identifiable, Sendable {
         case .english: return "Englisch"
         }
     }
+
+    /// BCP-47-Locale für die native Live-Transkription (SpeechTranscriber).
+    var localeIdentifier: String {
+        switch self {
+        case .german: return "de-DE"
+        case .english: return "en-US"
+        }
+    }
 }
 
 /// Backend-Profil des Transkriptions-Dienstes – siehe `BackendProfile.swift`.
@@ -113,8 +121,6 @@ struct AppSettings: Codable, Equatable, Sendable {
     var exportFormat: TranscriptExportFormat
     /// Onboarding-Status: Wizard nur beim allerersten Start zeigen.
     var hasCompletedSetup: Bool
-    /// WhisperKit-Modell für die Live-Transkription (klein = schnell).
-    var liveModel: String
 
     static let `default` = AppSettings(
         endpointURL: "",
@@ -132,8 +138,7 @@ struct AppSettings: Codable, Equatable, Sendable {
         exportDirectoryBookmark: nil,
         autoExportEnabled: false,
         exportFormat: .text,
-        hasCompletedSetup: false,
-        liveModel: "openai_whisper-base"
+        hasCompletedSetup: false
     )
 }
 
@@ -145,7 +150,7 @@ extension AppSettings {
         case audioDirectoryPath, transcriptDirectoryPath, exportDirectoryPath
         case audioDirectoryBookmark, transcriptDirectoryBookmark, exportDirectoryBookmark
         case autoExportEnabled, exportFormat
-        case hasCompletedSetup, liveModel
+        case hasCompletedSetup
     }
 
     /// Toleranter Decoder: fehlende Felder fallen auf den `.default`-Wert zurück, statt
@@ -173,6 +178,5 @@ extension AppSettings {
         autoExportEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoExportEnabled) ?? d.autoExportEnabled
         exportFormat = (try? c.decodeIfPresent(TranscriptExportFormat.self, forKey: .exportFormat)) ?? d.exportFormat
         hasCompletedSetup = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedSetup) ?? d.hasCompletedSetup
-        liveModel = try c.decodeIfPresent(String.self, forKey: .liveModel) ?? d.liveModel
     }
 }
