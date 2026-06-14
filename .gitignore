@@ -13,6 +13,12 @@ xcuserdata/
 # Claude-Code-Session-Dateien
 .claude/
 
+# Lokale, account-spezifische Signing-Konfiguration (Team-ID) – nicht ins Repo
+Local.xcconfig
+
 # Vom Nutzer hochgeladene Screenshots (Analyse, nicht Teil des Projekts)
 Bildschirmfoto*.png
 Screenshot*.png
+
+# Interne Spec/Prompt – lokal behalten, nicht ins Repo
+local-voice-capture-prompt.md

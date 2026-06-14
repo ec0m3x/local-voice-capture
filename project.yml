@@ -7,6 +7,12 @@ options:
     macOS: "26.0"
   createIntermediateGroups: true
 
+# Account-spezifische Signing-Werte (DEVELOPMENT_TEAM) kommen aus der lokalen,
+# gitignorierten Local.xcconfig (Vorlage: Local.xcconfig.example) – nicht ins Repo.
+configFiles:
+  Debug: Local.xcconfig
+  Release: Local.xcconfig
+
 settings:
   base:
     # Apple Silicon only
@@ -14,11 +20,9 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: minimal
     MACOSX_DEPLOYMENT_TARGET: "26.0"
-    # Echtes Development-Signing (stabile Identität, Personal Team) statt Ad-hoc.
-    # Dadurch ist die Keychain-Zugriffs-ACL cdhash-unabhängig → der API-Key übersteht
-    # Rebuilds und die wiederholten Keychain-Passwort-Dialoge entfallen.
+    # Development-Signing (Team-ID via Local.xcconfig). Stabile Identität statt Ad-hoc,
+    # damit der Keychain-Zugriff Rebuilds übersteht (cdhash-unabhängig).
     CODE_SIGN_STYLE: Automatic
-    DEVELOPMENT_TEAM: YU82LZJN65
     CODE_SIGN_IDENTITY: "Apple Development"
 
 targets:

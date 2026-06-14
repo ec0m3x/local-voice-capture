@@ -1,0 +1,10 @@
+// Vorlage für die lokale Signing-Konfiguration.
+//
+// 1. Diese Datei nach `Local.xcconfig` kopieren (die ist gitignored).
+// 2. Deine Apple-Development-Team-ID eintragen:
+//      Xcode → Settings → Accounts → Team,  oder
+//      `security find-identity -v` → OU-Feld des "Apple Development"-Zertifikats.
+// 3. `xcodegen generate` ausführen.
+//
+// Ohne gültige Team-ID schlägt nur das Code-Signing fehl – der Code selbst baut.
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
