@@ -18,6 +18,12 @@ struct LivePopupView: View {
                     .font(.caption2)
                     .foregroundStyle(.orange)
             }
+            if !appState.liveTranscriber.debugInfo.isEmpty {
+                Text(appState.liveTranscriber.debugInfo)
+                    .font(.system(size: 9).monospaced())
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
         }
         .padding(12)
         .frame(width: 320, height: 220, alignment: .topLeading)

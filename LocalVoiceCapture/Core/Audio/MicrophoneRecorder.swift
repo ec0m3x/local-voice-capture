@@ -33,6 +33,7 @@ final class MicrophoneRecorder: AudioRecorder {
     private var engine: AVAudioEngine?
     private let writerBox = WriterBox()
     private var configObserver: NSObjectProtocol?
+    private var monitorTask: Task<Void, Never>?
 
     private(set) var isRecording = false
 
@@ -67,6 +68,21 @@ final class MicrophoneRecorder: AudioRecorder {
         ) { [weak self] _ in
             Task { @MainActor in self?.handleConfigurationChange() }
         }
+
+        // Sicherheitsnetz: Kommt kurz nach Start kein Audio (z. B. beim ersten Start
+        // nach App-Launch, wenn der A2DP→HFP-Wechsel nicht automatisch greift), den
+        // Reconfigure erzwingen, statt eine stille Aufnahme zu produzieren.
+        monitorTask = Task { [weak self] in
+            var ticks = 0
+            while !Task.isCancelled {
+                guard let self, self.isRecording else { return }
+                if self.writerBox.duration > 0 { return } // Audio fließt – fertig.
+                ticks += 1
+                if ticks == 2 || ticks == 4 { self.handleConfigurationChange() }
+                if ticks >= 6 { return }
+                try? await Task.sleep(for: .milliseconds(400))
+            }
+        }
     }
 
     /// @Sendable-Tap-Block: nicht main-actor-isoliert, greift nur über die Sendable-Box
@@ -79,16 +95,26 @@ final class MicrophoneRecorder: AudioRecorder {
         input.installTap(onBus: 0, bufferSize: 4096, format: nil, block: tapBlock)
     }
 
+    private var lastReconfigure = Date.distantPast
+
+    /// Voller Stop+Start: nur so wird das BT-Eingabeformat (A2DP→HFP) neu verhandelt.
+    /// Entprellt gegen Notification-Schleifen.
     private func handleConfigurationChange() {
         guard isRecording, let engine else { return }
+        guard Date().timeIntervalSince(lastReconfigure) > 0.3 else { return }
+        lastReconfigure = Date()
+
         let input = engine.inputNode
         input.removeTap(onBus: 0)
+        engine.stop()
         installTap(on: input)
         engine.prepare()
-        if !engine.isRunning { try? engine.start() }
+        try? engine.start()
     }
 
     func stop() async -> TimeInterval {
+        monitorTask?.cancel()
+        monitorTask = nil
         if let configObserver {
             NotificationCenter.default.removeObserver(configObserver)
             self.configObserver = nil

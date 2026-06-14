@@ -52,6 +52,9 @@ final class LiveTranscriber {
     /// im A2DP-Modus, das dem System kein Mikrofon-Signal liefert).
     private(set) var inputWarning: String?
 
+    /// Analyse-Zeile fürs Live-Popup: Eingabe-/Zielformat, gefütterte Buffer, Ergebnisse.
+    private(set) var debugInfo: String = ""
+
     var isActive: Bool {
         state == .listening || state == .loadingModel
     }
@@ -132,6 +135,7 @@ final class LiveTranscriber {
         hypothesisText = ""
         resultCount = 0
         inputWarning = nil
+        debugInfo = ""
 
         do {
             // Spracherkennungs-Berechtigung (Info.plist: NSSpeechRecognitionUsageDescription).
@@ -229,10 +233,16 @@ final class LiveTranscriber {
                 guard let self else { return }
                 let fed = self.feeder?.fedSnapshot ?? 0
                 ticks += 1
+                self.debugInfo = "\(self.formatDebug) · fed=\(fed) · res=\(self.resultCount)"
                 if fed > 0 {
                     self.inputWarning = nil
-                } else if ticks >= 5 {
-                    self.inputWarning = "Vom gewählten Mikrofon kommt kein Audio. Bluetooth-Headsets liefern dem System oft kein Mikrofon-Signal (A2DP-Modus) – bitte das interne Mikrofon verwenden."
+                } else {
+                    // Kein Audio: Reconfigure erzwingen (fängt den ersten Start nach
+                    // App-Launch ab, wo der A2DP→HFP-Wechsel nicht automatisch greift).
+                    if ticks == 2 || ticks == 4 { self.handleConfigurationChange() }
+                    if ticks >= 6 {
+                        self.inputWarning = "Vom gewählten Mikrofon kommt kein Audio. Bluetooth-Headsets liefern dem System oft kein Mikrofon-Signal (A2DP-Modus) – bitte das interne Mikrofon verwenden."
+                    }
                 }
                 try? await Task.sleep(for: .milliseconds(400))
             }
@@ -293,18 +303,25 @@ final class LiveTranscriber {
         input.installTap(onBus: 0, bufferSize: 4096, format: nil, block: tapBlock)
     }
 
+    private var lastReconfigure = Date.distantPast
+
+    /// Setzt Tap **und** Engine neu auf (voller Stop+Start). Nur ein echter Neustart
+    /// verhandelt das Eingabeformat des BT-Geräts neu (A2DP→HFP) – ein bloßes
+    /// Neu-Installieren des Taps reicht nicht. Entprellt gegen Notification-Schleifen.
     private func handleConfigurationChange() {
         guard isActive, let engine, let feeder else { return }
-        let input = engine.inputNode
-        let inFormat = input.inputFormat(forBus: 0)
-        formatDebug = "in \(Int(inFormat.sampleRate))Hz/\(inFormat.channelCount)ch (reconfig)"
-        liveLog.notice("LIVE configuration change → \(self.formatDebug, privacy: .public)")
+        guard Date().timeIntervalSince(lastReconfigure) > 0.3 else { return }
+        lastReconfigure = Date()
 
+        let input = engine.inputNode
         input.removeTap(onBus: 0)
+        engine.stop()
         installTap(on: input, feeder: feeder)
         engine.prepare()
         do {
-            if !engine.isRunning { try engine.start() }
+            try engine.start()
+            let inFormat = input.inputFormat(forBus: 0)
+            liveLog.notice("LIVE reconfigure → in \(Int(inFormat.sampleRate), privacy: .public)Hz")
         } catch {
             liveLog.error("LIVE reconfigure start failed: \(error.localizedDescription, privacy: .public)")
         }

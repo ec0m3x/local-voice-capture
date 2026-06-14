@@ -138,10 +138,13 @@ final class AppState {
         reloadTranscripts()
     }
 
-    /// Beim App-Start: Health-Check-Timer (15 min) starten, Notification-Erlaubnis holen.
+    /// Beim App-Start: Health-Check-Timer (15 min) starten, Notification-Erlaubnis holen,
+    /// Audio-Eingang einmal aufwärmen (damit die erste Aufnahme/Live-Transkription mit
+    /// Bluetooth-Headset sofort funktioniert).
     func startServices() {
         NotificationService.shared.requestAuthorization()
         health.start()
+        AudioWarmup.primeInput()
     }
 
     // MARK: - Aufnahme
