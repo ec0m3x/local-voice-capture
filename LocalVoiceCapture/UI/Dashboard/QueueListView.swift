@@ -25,6 +25,28 @@ struct QueueListView: View {
         .navigationTitle("Warteschlange")
         .toolbarTitleDisplayMode(.inline)
         .toolbar {
+            // WAV-Datei-Auswahl über NSOpenPanel. Funktioniert zuverlässig in
+            // sandboxed Apps, weil NSOpenPanel eine Security-Scoped-URL liefert,
+            // die direkt gelesen werden darf – kein NSItemProvider-Routing nötig.
+            Button {
+                appState.openWAVImportPanel()
+            } label: {
+                Label("WAV importieren", systemImage: "square.and.arrow.down")
+            }
+            .help("Eine oder mehrere WAV-Dateien auswählen und in die Warteschlange einreihen")
+
+            // Bulk-Retry: setzt alle .failed-Einträge zurück und triggert einen
+            // Health-Check, der die Abarbeitung anstößt. Sichtbar nur, wenn es
+            // etwas zu retten gibt – sonst leerer Button.
+            Button {
+                appState.queue.retryAll()
+                Task { await appState.health.checkNow() }
+            } label: {
+                Label("Alle erneut versuchen", systemImage: "arrow.clockwise.circle")
+            }
+            .help("Alle fehlgeschlagenen Einträge zurücksetzen und die Warteschlange neu starten")
+            .disabled(appState.queue.recordings.allSatisfy { $0.status != .failed })
+
             Button(role: .destructive) {
                 showClearConfirmation = true
             } label: {
@@ -112,12 +134,20 @@ private struct QueueRow: View {
                 .foregroundStyle(.secondary)
             }
             Spacer()
-            if recording.status == .failed {
-                Button("Erneut versuchen") {
+            // Retry-Button: sichtbar bei .waiting (Queue pausiert, z. B. Dienst war
+            // offline) und .failed (vorheriger Versuch schlug fehl). Bei .transcribing
+            // und .done ist der Eintrag nicht retryable – der Button verschwindet dann,
+            // damit die Zeile nicht mit deaktivierten Controls überfrachtet wird.
+            if recording.status == .waiting || recording.status == .failed {
+                Button {
                     appState.queue.retry(recording.id)
                     Task { await appState.health.checkNow() }
+                } label: {
+                    Label("Erneut versuchen", systemImage: "arrow.clockwise")
                 }
                 .controlSize(.small)
+                .buttonStyle(.bordered)
+                .tint(.accentColor)
             }
             Menu {
                 Button("Eintrag entfernen") {

@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 /// Ein gespeichertes Transkript-JSON im Transkript-Ordner (für die Dashboard-Übersicht).
 struct TranscriptFile: Identifiable, Equatable {
@@ -293,6 +295,67 @@ final class AppState {
                 return TranscriptFile(url: url, transcript: transcript)
             }
             .sorted { $0.transcript.recordingDate > $1.transcript.recordingDate }
+    }
+
+    // MARK: - WAV-Import (Drag-and-Drop + Datei-Picker)
+
+    /// Importiert per Drag-and-Drop abgelegte WAV-Dateien. Jede Datei wird in den
+    /// konfigurierten Audio-Ordner kopiert, in die Queue eingereiht und – falls der
+    /// Dienst gerade online ist – sofort abgearbeitet. Nicht-WAV-Dateien werden
+    /// ignoriert; am Ende erscheint ggf. eine Sammelmeldung in `lastErrorMessage`.
+    ///
+    /// - Returns: die Anzahl tatsächlich importierter Dateien.
+    @discardableResult
+    func importWAVs(_ urls: [URL]) -> Int {
+        let audioDir = fileStore.audioDirectory(settings: settings)
+        var imported = 0
+        var skipped: [String] = []
+        for url in urls {
+            // Drag-and-Drop liefert temporäre Pfade mit unsicherer Extension; Endung prüfen,
+            // bevor wir die (ggf. teure) AVAudioFile-Öffnung versuchen.
+            guard WAVImporter.isWAV(url) else {
+                skipped.append(url.lastPathComponent)
+                continue
+            }
+            do {
+                let recording = try WAVImporter.importWAV(from: url, into: audioDir)
+                queue.enqueue(recording)
+                imported += 1
+            } catch {
+                skipped.append("\(url.lastPathComponent) (\(error.localizedDescription))")
+            }
+        }
+        if imported > 0 {
+            // Direkt prüfen, ob der Dienst läuft – nicht erst beim nächsten 15-min-Tick.
+            Task { await health.checkNow() }
+        }
+        if !skipped.isEmpty {
+            lastErrorMessage = "Übersprungen: \(skipped.joined(separator: ", "))"
+        } else if imported > 0 {
+            // Vorherige Fehlermeldung überschreiben, sobald der Import geklappt hat.
+            lastErrorMessage = nil
+        }
+        return imported
+    }
+
+    /// Öffnet einen NSOpenPanel und übergibt die ausgewählten Dateien an `importWAVs`.
+    /// Funktioniert zuverlässig in sandboxed Apps, weil NSOpenPanel eine Security-
+    /// Scoped-URL liefert, die direkt gelesen werden darf. Ergänzt den Drag&Drop-Pfad
+    /// – beide Wege führen in denselben Import-Service.
+    func openWAVImportPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "WAV-Dateien auswählen"
+        panel.message = "Wähle eine oder mehrere WAV-Aufnahmen für die Transkription"
+        // .wav-UTType, mit .audio als Fallback für Quellen, die nur den generischen
+        // Audio-Type melden.
+        var allowed: [UTType] = [UTType.wav, UTType.audio]
+        if let legacy = UTType("com.microsoft.waveform-audio") { allowed.insert(legacy, at: 0) }
+        panel.allowedContentTypes = allowed
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        guard panel.runModal() == .OK else { return }
+        importWAVs(panel.urls)
     }
 
     /// Sprecher umbenennen: Mapping aktualisieren, Fließtext regenerieren, JSON neu schreiben.

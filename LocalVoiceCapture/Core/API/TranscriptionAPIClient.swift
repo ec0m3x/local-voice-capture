@@ -30,9 +30,14 @@ final class TranscriptionAPIClient: Sendable {
             self.session = session
         } else {
             let config = URLSessionConfiguration.default
-            config.timeoutIntervalForRequest = 30
-            // Uploads großer WAV-Dateien + GPU-Transkription können dauern.
-            config.timeoutIntervalForResource = 60 * 30
+            // Per-Request-Timeout: deckt den kompletten Roundtrip ab (Upload großer
+            // WAV + GPU-Transkription large-v3 + Diarization). Der vorherige Wert
+            // (30s) schlug schon bei mittelgroßen Dateien fehl, sobald der Server
+            // länger für die Transkription brauchte.
+            config.timeoutIntervalForRequest = 600
+            // Hartes Maximum für eine Ressource. 2h reicht für sehr lange Meetings;
+            // darüber ist etwas anderes kaputt (Server hängt, Netz weg).
+            config.timeoutIntervalForResource = 60 * 60 * 2
             self.session = URLSession(configuration: config)
         }
     }
@@ -129,6 +134,13 @@ final class TranscriptionAPIClient: Sendable {
 
     /// Lädt eine WAV-Datei per multipart/form-data hoch und mappt die Response über
     /// den `TranscriptionResponseMapper` auf das interne Segment-Modell.
+    ///
+    /// Streaming-Upload: Der Multipart-Body wird in eine temporäre Datei geschrieben,
+    /// wobei die WAV-Datei in 1-MB-Chunks ausgelesen und in die Body-Datei appendiert
+    /// wird. Damit liegt zu keinem Zeitpunkt ein vollständiges Duplikat der WAV im RAM
+    /// – bei einer 500-MB-Datei werden nur ~1 MB zusätzlich gehalten. Anschließend wird
+    /// `uploadTask(with:fromFile:)` benutzt, das die Datei intern gestreamt an den
+    /// Server sendet.
     func transcribe(
         fileURL: URL,
         endpoint: String,
@@ -150,22 +162,19 @@ final class TranscriptionAPIClient: Sendable {
         fields["model"] = model
         fields["language"] = language
 
-        let audioData = try Data(contentsOf: fileURL)
-        var body = Data()
-        for (name, value) in fields.sorted(by: { $0.key < $1.key }) {
-            body.append("--\(boundary)\r\n")
-            body.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n")
-            body.append("\(value)\r\n")
-        }
-        body.append("--\(boundary)\r\n")
-        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(fileURL.lastPathComponent)\"\r\n")
-        body.append("Content-Type: audio/wav\r\n\r\n")
-        body.append(audioData)
-        body.append("\r\n--\(boundary)--\r\n")
+        let bodyURL = try writeMultipartBody(
+            boundary: boundary,
+            fields: fields,
+            fileFieldName: "file",
+            fileURL: fileURL,
+            fileMimeType: "audio/wav"
+        )
+
+        defer { try? FileManager.default.removeItem(at: bodyURL) }
 
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await session.upload(for: request, from: body)
+            (data, response) = try await session.upload(for: request, fromFile: bodyURL)
         } catch {
             throw APIError.unreachable(error.localizedDescription)
         }
@@ -174,6 +183,66 @@ final class TranscriptionAPIClient: Sendable {
             throw APIError.httpError(code, String(data: data, encoding: .utf8) ?? "")
         }
         return try TranscriptionResponseMapper.map(data: data, profile: kind)
+    }
+
+    /// Schreibt einen multipart/form-data-Body in eine temporäre Datei.
+    /// Header + Trailer liegen komplett im RAM (einige hundert Byte). Der Datei-Anteil
+    /// wird in 1-MB-Chunks per `FileHandle` durchgereicht, damit auch bei mehreren
+    /// hundert MB großen WAVs der Speicherverbrauch konstant bleibt.
+    private func writeMultipartBody(
+        boundary: String,
+        fields: [String: String],
+        fileFieldName: String,
+        fileURL: URL,
+        fileMimeType: String
+    ) throws -> URL {
+        // Temporäre Datei anlegen. Nicht in FileManager.default.temporaryDirectory,
+        // weil das im App-Sandbox-Container liegt und mit dem Profil korrekt aufgeräumt
+        // wird, sobald wir sie wieder löschen.
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lvc-uploads", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let bodyURL = tempDir.appendingPathComponent("upload-\(UUID().uuidString).bin")
+        FileManager.default.createFile(atPath: bodyURL.path, contents: nil)
+        guard let handle = try? FileHandle(forWritingTo: bodyURL) else {
+            throw APIError.unreachable("Temporäre Upload-Datei konnte nicht angelegt werden.")
+        }
+        defer { try? handle.close() }
+
+        // Header: alle Formularfelder + Eröffnung des File-Teils.
+        // Dictionary-Iteration ist nicht stabil; explizit nach Key sortieren, damit
+        // der Body reproduzierbar gleich aussieht.
+        var header = Data()
+        for (name, value) in fields.sorted(by: { $0.key < $1.key }) {
+            header.append("--\(boundary)\r\n")
+            header.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n")
+            header.append("\(value)\r\n")
+        }
+        header.append("--\(boundary)\r\n")
+        header.append("Content-Disposition: form-data; name=\"\(fileFieldName)\"; filename=\"\(fileURL.lastPathComponent)\"\r\n")
+        header.append("Content-Type: \(fileMimeType)\r\n\r\n")
+        try handle.write(contentsOf: header)
+
+        // Audio-Anteil: in 1-MB-Chunks durchreichen.
+        guard let fileHandle = try? FileHandle(forReadingFrom: fileURL) else {
+            throw APIError.unreachable("Audiodatei konnte nicht gelesen werden: \(fileURL.path)")
+        }
+        defer { try? fileHandle.close() }
+
+        let chunkSize = 1024 * 1024
+        while autoreleasepool(invoking: {
+            let chunk = fileHandle.readData(ofLength: chunkSize)
+            if chunk.isEmpty { return false }
+            try? handle.write(contentsOf: chunk)
+            return true
+        }) {}
+
+        // Trailer: schließende Boundary.
+        var trailer = Data()
+        trailer.append("\r\n--\(boundary)--\r\n")
+        try handle.write(contentsOf: trailer)
+
+        return bodyURL
     }
 }
 

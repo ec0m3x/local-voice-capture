@@ -55,6 +55,22 @@ final class TranscriptionQueue {
         persist()
     }
 
+    /// Setzt alle `.failed` und `.waiting` (außer denen, die gerade transkribiert
+    /// werden) auf `.waiting` zurück, damit `processQueue` sie erneut abarbeitet.
+    /// Idempotent: `lastError` wird geleert, doppeltes Aufrufen ist ein No-Op.
+    /// Liefert die Anzahl tatsächlich zurückgesetzter Einträge.
+    @discardableResult
+    func retryAll() -> Int {
+        var changed = 0
+        for index in recordings.indices where recordings[index].status == .failed {
+            recordings[index].status = .waiting
+            recordings[index].lastError = nil
+            changed += 1
+        }
+        if changed > 0 { persist() }
+        return changed
+    }
+
     /// Entfernt den Queue-Eintrag; optional auch die Audiodatei auf der Platte.
     func remove(_ id: UUID, deleteAudioFile: Bool) {
         guard let index = recordings.firstIndex(where: { $0.id == id }) else { return }
