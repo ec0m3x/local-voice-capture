@@ -51,12 +51,17 @@ final class FileStore: @unchecked Sendable {
 
     // MARK: - Namenskonvention
 
-    /// Audiodatei-Name laut Spezifikation: Datum + Uhrzeit, z. B. "2026-06-12_14-30-15.wav".
+    /// Audiodatei-Name für Live-Aufnahmen: lesbar UND chronologisch sortierbar.
+    /// Format: "Aufnahme_2026-06-16_14-30_Uhr.wav".
+    /// - "Aufnahme_" vorne, damit alle eigenen Aufnahmen in Finder/Listings zusammenstehen.
+    /// - ISO-Datum mit Bindestrichen: alphabetische Sortierung = chronologische Sortierung.
+    /// - 24-h-Zeit mit "Uhr" als Suffix, damit die Datei auch für Nicht-Techies lesbar ist.
     static func audioFileName(for date: Date) -> String {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-        return formatter.string(from: date) + ".wav"
+        formatter.locale = Locale(identifier: "de_DE")
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm"
+        let stamp = formatter.string(from: date)
+        return "Aufnahme_\(stamp)_Uhr.wav"
     }
 
     // MARK: - Nutzer-gewählte Ordner (Security-Scoped Bookmarks)

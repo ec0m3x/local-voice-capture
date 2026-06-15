@@ -22,6 +22,12 @@ final class TranscriptionQueue {
     /// Hook für die System-Benachrichtigung nach jeder fertigen Transkription.
     @ObservationIgnored var onTranscriptCompleted: (@MainActor (Recording, Transcript) -> Void)?
 
+    // Duplikat-Indizes – werden beim Restore aus den Aufnahmen befüllt und beim
+    // Entfernen aktualisiert. Werden nicht persistiert, sondern aus `recordings`
+    // rekonstruiert – single source of truth.
+    @ObservationIgnored private var knownContentHashes: Set<String> = []
+    @ObservationIgnored private var knownSourcePaths: Set<String> = []
+
     init(
         fileStore: FileStore = .shared,
         apiClient: TranscriptionAPIClient = TranscriptionAPIClient(),
@@ -38,13 +44,34 @@ final class TranscriptionQueue {
             restored[index].status = .waiting
         }
         recordings = restored
+        rebuildDuplicateIndexes()
         persist()
+    }
+
+    /// True, wenn bereits ein Eintrag mit identischem SHA-256 existiert.
+    func hasContentHash(_ hash: String) -> Bool {
+        knownContentHashes.contains(hash)
+    }
+
+    /// True, wenn bereits ein Eintrag vom selben Original-Pfad existiert (schneller
+    /// Vor-Check, bevor wir die teure Hash-Berechnung anstoßen).
+    func hasImportedSourcePath(_ path: String) -> Bool {
+        knownSourcePaths.contains(path)
+    }
+
+    /// Nach jeder Mutation an `recordings` aufrufen (außer remove, dort werden die
+    /// Index-Einträge direkt mit entfernt).
+    private func rebuildDuplicateIndexes() {
+        knownContentHashes = Set(recordings.compactMap { $0.contentHash })
+        knownSourcePaths = Set(recordings.compactMap { $0.originalSourcePath })
     }
 
     // MARK: - Mutationen
 
     func enqueue(_ recording: Recording) {
         recordings.append(recording)
+        if let hash = recording.contentHash { knownContentHashes.insert(hash) }
+        if let path = recording.originalSourcePath { knownSourcePaths.insert(path) }
         persist()
     }
 
@@ -82,6 +109,9 @@ final class TranscriptionQueue {
             }
         }
         recordings.remove(at: index)
+        // Duplikat-Indizes neu aufbauen, falls noch andere Einträge denselben
+        // Hash/Pfad hatten (selten, aber korrekt).
+        rebuildDuplicateIndexes()
         persist()
     }
 
@@ -108,6 +138,7 @@ final class TranscriptionQueue {
             }
         }
         recordings.removeAll { $0.status == .done }
+        rebuildDuplicateIndexes()
         persist()
     }
 

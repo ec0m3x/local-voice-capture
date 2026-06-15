@@ -304,6 +304,15 @@ final class AppState {
     /// Dienst gerade online ist – sofort abgearbeitet. Nicht-WAV-Dateien werden
     /// ignoriert; am Ende erscheint ggf. eine Sammelmeldung in `lastErrorMessage`.
     ///
+    /// Duplikat-Erkennung:
+    /// 1. Schneller Vor-Check über den Original-Pfad (Original-Pfade sind bei
+    ///    Drag&Drop + Picker stabil).
+    /// 2. Wenn der Pfad unbekannt ist, wird beim Import der SHA-256-Hash der
+    ///    Quelldatei berechnet. Identische Dateien unter verschiedenen Pfaden
+    ///    werden so auch erkannt.
+    /// Bereits importierte Dateien werden stillschweigend übersprungen, mit kurzem
+    /// Hinweis in `lastErrorMessage`.
+    ///
     /// - Returns: die Anzahl tatsächlich importierter Dateien.
     @discardableResult
     func importWAVs(_ urls: [URL]) -> Int {
@@ -317,8 +326,23 @@ final class AppState {
                 skipped.append(url.lastPathComponent)
                 continue
             }
+            // Schneller Pfad-Vor-Check. Wenn die Datei schon unter diesem Pfad
+            // importiert wurde, überspringen – ohne Datei zu öffnen oder zu hashen.
+            if queue.hasImportedSourcePath(url.path) {
+                skipped.append("\(url.lastPathComponent) (Duplikat – bereits importiert)")
+                continue
+            }
             do {
                 let recording = try WAVImporter.importWAV(from: url, into: audioDir)
+                // Inhalts-Prüfung: Wenn ein Hash berechnet wurde und ein anderer
+                // Eintrag denselben Hash hat, ist die Datei inhaltlich identisch
+                // (z. B. umbenannt). Importierten Eintrag wieder entfernen.
+                if let hash = recording.contentHash, queue.hasContentHash(hash) {
+                    skipped.append("\(url.lastPathComponent) (Duplikat – identischer Inhalt)")
+                    // Die bereits kopierte Datei wieder aufräumen.
+                    try? FileManager.default.removeItem(at: recording.fileURL)
+                    continue
+                }
                 queue.enqueue(recording)
                 imported += 1
             } catch {

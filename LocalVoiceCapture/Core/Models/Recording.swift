@@ -30,6 +30,13 @@ struct Recording: Codable, Equatable, Identifiable, Sendable {
     var transcriptPath: String?
     /// ID des erzeugten Transkripts (Verknüpfung Queue-Eintrag ↔ Transkript).
     var transcriptID: UUID?
+    /// SHA-256-Hex der Quelldatei (nur für Importe gesetzt). Dient der Duplikat-
+    /// Erkennung beim erneuten Drag&Drop/Picker. Optional, damit alte queue.json-
+    /// Dateien ohne Hash weiter laden.
+    var contentHash: String?
+    /// Original-Pfad der Quelldatei vor dem Kopieren in den Audio-Ordner (nur Importe).
+    /// Optional, alte queue.json-Dateien haben das Feld nicht.
+    var originalSourcePath: String?
 
     init(
         id: UUID = UUID(),
@@ -43,7 +50,9 @@ struct Recording: Codable, Equatable, Identifiable, Sendable {
         status: Status = .waiting,
         lastError: String? = nil,
         transcriptPath: String? = nil,
-        transcriptID: UUID? = nil
+        transcriptID: UUID? = nil,
+        contentHash: String? = nil,
+        originalSourcePath: String? = nil
     ) {
         self.id = id
         self.fileName = fileName
@@ -57,6 +66,8 @@ struct Recording: Codable, Equatable, Identifiable, Sendable {
         self.lastError = lastError
         self.transcriptPath = transcriptPath
         self.transcriptID = transcriptID
+        self.contentHash = contentHash
+        self.originalSourcePath = originalSourcePath
     }
 
     var fileURL: URL { URL(fileURLWithPath: filePath) }
